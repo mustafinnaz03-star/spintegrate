@@ -85,6 +85,8 @@ class FitSettings:
     residual_warning: float = .15
     cancellation_warning: float = .7
     center_tolerance_ppm: float = .03  # residual drift after alignment, manual mode only
+    keep_peak_signs: bool = True
+    reject_cancelled_integrals: bool = True
 
 
 @dataclass
@@ -144,6 +146,8 @@ class Session:
         if p.reference_mode == 'window' and p.reference_low >= p.reference_high:
             raise ValueError('Неверное окно референса.')
         if self.analysis_method != 'direct':
+            if not isinstance(f.keep_peak_signs, bool) or not isinstance(f.reject_cancelled_integrals, bool):
+                raise ValueError('Настройки защиты от компенсации должны быть логическими.')
             if self.analysis_method == 'lorentzian' and not (np.isfinite(f.threshold) and f.threshold > 0):
                 raise ValueError('Threshold должен быть положительным.')
             if not (0 < f.min_width_hz < f.max_width_hz) or f.initial_width_hz <= 0:
@@ -652,8 +656,16 @@ def fit_region(spectrum: Spectrum, region: FitRegion, settings: Session) -> FitR
             return np.concatenate(columns, axis=1)
         return profile @ amp
     lower_amp = np.full(n, -np.inf if f.signed else 0.)
+    upper_amp = np.full(n, np.inf)
+    locked_signs = np.zeros(n, dtype=int)
+    if f.signed and f.keep_peak_signs:
+        locked_signs = np.sign(picked).astype(int)
+        lower_amp[locked_signs > 0] = 0.
+        upper_amp[locked_signs < 0] = 0.
+        if np.any(locked_signs == 0):
+            notes.append('Начальная высота пика равна нулю. Его знак не закреплён.')
     lower = np.r_[lower_amp, np.full(n, np.log(lower_w))]
-    upper = np.r_[np.full(n, np.inf), np.full(n, np.log(upper_w))]
+    upper = np.r_[upper_amp, np.full(n, np.log(upper_w))]
     if manual:
         lower = np.r_[lower, (center_low-seed_centers)/center_unit]
         upper = np.r_[upper, (center_high-seed_centers)/center_unit]
@@ -696,6 +708,7 @@ def fit_region(spectrum: Spectrum, region: FitRegion, settings: Session) -> FitR
                        solver_message=str(result.message), relative_rmse=rmse,
                        condition_number=cond if np.isfinite(cond) else None, cancellation_fraction=total_cancel,
                        cancellation_pairs=cancellation,
+                       locked_peak_signs=locked_signs.tolist(),
                        initial_width_ppm=float(initial_w), width_bounds_ppm=[lower_w, upper_w])
     if manual:
         diagnostics.update(method='lorentzian_manual', initial_centers_ppm=seed_centers.tolist(),
@@ -775,6 +788,16 @@ def direct_region(spectrum: Spectrum, region: FitRegion) -> FitResult:
                           baseline_parameters=asdict(region.baseline)))
 
 
+def cancelled_peaks(result: FitResult, limit: float) -> set[int]:
+    """Return zero-based indices involved in severe cancellation."""
+    diagnostics = result.diagnostics
+    if diagnostics.get('cancellation_fraction', 0.) >= limit:
+        # Strong cancellation across the fit may involve several lines at once.
+        return set(range(len(result.centers)))
+    return {pair[key] - 1 for pair in diagnostics.get('cancellation_pairs', [])
+            for key in ('peak1', 'peak2')}
+
+
 def analyze(spectrum: Spectrum, session: Session, region_spectra=None, region_errors=None) -> Analysis:
     session.validate(require_regions=True)
     results, errors = {}, dict(region_errors or {})
@@ -806,6 +829,13 @@ def analyze(spectrum: Spectrum, session: Session, region_spectra=None, region_er
                 integrals[area.name] = integrate_region(result.x, result.corrected, area.low, area.high)
             else:
                 keep = (result.centers >= area.low) & (result.centers <= area.high)
+                if session.fit.reject_cancelled_integrals:
+                    affected = cancelled_peaks(result, session.fit.cancellation_warning)
+                    if affected.intersection(np.flatnonzero(keep)):
+                        integrals[area.name] = float('nan')
+                        result.diagnostics.setdefault('unreliable_integrals', []).append(area.name)
+                        notes.append(f'{area.name}: интеграл недостоверен из-за сильной компенсации линий.')
+                        continue
                 integrals[area.name] = float(np.sum(result.amplitudes[keep] * result.widths[keep]))
     return Analysis(spectrum, results, integrals, errors,
                     'error' if errors else 'warning' if notes else 'ok', notes, session.analysis_method)
@@ -908,12 +938,7 @@ def load_analysis(path):
     try:
         with np.load(path, allow_pickle=False) as archive:
             metadata = read_fit_metadata(archive)
-            recipe = metadata['session']
-            # An archived experimental fit can be viewed using saved arrays.
-            # The stable settings loader and optimizer keep their own schema.
-            fit = {key: value for key, value in recipe['fit'].items()
-                   if key not in ('keep_peak_signs', 'reject_cancelled_integrals')}
-            session = Session.from_dict({**recipe, 'fit': fit})
+            session = Session.from_dict(metadata['session'])
             session.validate(require_regions=True)
             def array(key, complex_ok=False):
                 value = np.asarray(archive[key])

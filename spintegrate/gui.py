@@ -526,7 +526,9 @@ class SpintegrateApp:
             hint='Абсолютная высота после локальной коррекции базовой линии.')
         add('min_separation_points', 'Разделение, точки', f.min_separation_points, kind=int)
         add('signed', 'Искать и отрицательные пики', f.signed, kind=bool,
-            hint='Выключено: A ≥ 0. Включено: амплитуды любого знака + диагностика компенсации.')
+            hint='Включает поиск положительных и отрицательных пиков.')
+        add('keep_peak_signs', 'Закреплять стартовые знаки пиков', f.keep_peak_signs, kind=bool,
+            hint='В знаковом режиме знак каждой линии берётся из начальной высоты пика после коррекции базы.')
         add('initial_width_hz', 'Initial FWHM, Гц', f.initial_width_hz)
         add('min_width_hz', 'Минимум FWHM, Гц', f.min_width_hz)
         add('max_width_hz', 'Максимум FWHM, Гц', f.max_width_hz)
@@ -538,6 +540,8 @@ class SpintegrateApp:
         add('loss', 'Функция ошибки', f.loss, ['linear', 'soft_l1'], str)
         add('residual_warning', 'Предупреждать при RMSE >', f.residual_warning)
         add('cancellation_warning', 'Компенсация: порог 0…1', f.cancellation_warning)
+        add('reject_cancelled_integrals', 'Помечать интегралы при компенсации', f.reject_cancelled_integrals,
+            kind=bool, hint='При сильной компенсации затронутые интегралы получают NaN. Подгонка остаётся доступной.')
         self.fit_hint = ttk.Label(fit_tab, text='Центры фиксированы по peak-picking.\nШирина модели = HWHM (ppm); '
                   'старт = max(LB, initial FWHM) / (2 × SFO1).\nИнтеграл = Σ A × HWHM; '
                   'полная площадь Лоренца = π × этот интеграл.', wraplength=365,

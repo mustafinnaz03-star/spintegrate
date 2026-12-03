@@ -173,13 +173,18 @@ EN = {
     'Threshold (высота пика)': 'Threshold (peak height)',
     'Абсолютная высота после локальной коррекции базовой линии.': 'Absolute height after local baseline correction.',
     'Разделение, точки': 'Min. separation, points', 'Искать и отрицательные пики': 'Include negative peaks',
-    'Выключено: A ≥ 0. Включено: амплитуды любого знака + диагностика компенсации.':
-        'Off: A ≥ 0. On: signed amplitudes with cancellation diagnostics.',
+    'Включает поиск положительных и отрицательных пиков.': 'Detect both positive and negative peaks.',
     'Initial FWHM, Гц': 'Initial FWHM, Hz', 'Минимум FWHM, Гц': 'Min. FWHM, Hz',
     'Максимум FWHM, Гц': 'Max. FWHM, Hz', 'Лимит вычислений / попытку': 'Evaluations per attempt',
     'Попытки с разными ширинами': 'Width initialization attempts', 'Максимум пиков / область': 'Max. peaks per region',
     'Функция ошибки': 'Loss function', 'Предупреждать при RMSE >': 'Warn when RMSE >',
     'Компенсация: порог 0…1': 'Cancellation threshold, 0…1',
+    'Закреплять стартовые знаки пиков': 'Keep initial peak signs',
+    'В знаковом режиме знак каждой линии берётся из начальной высоты пика после коррекции базы.':
+        'With signed fitting, each line keeps the sign of its initial baseline-corrected height.',
+    'Помечать интегралы при компенсации': 'Flag integrals affected by cancellation',
+    'При сильной компенсации затронутые интегралы получают NaN. Подгонка остаётся доступной.':
+        'Severe cancellation marks affected integrals as NaN. The fit remains available for review.',
     'Центры фиксированы по peak-picking.\nШирина модели = HWHM (ppm); старт = max(LB, initial FWHM) / (2 × SFO1).\nИнтеграл = Σ A × HWHM; полная площадь Лоренца = π × этот интеграл.':
         'Peak-picked centers are fixed.\nModel width = HWHM (ppm); initial width = max(LB, initial FWHM) / (2 × SFO1).\nIntegral = Σ A × HWHM; full Lorentzian area = π × this integral.',
     'Сигнал': 'Signal', 'Сохранить пики и интегралы CSV…': 'Export peaks and integrals CSV…',

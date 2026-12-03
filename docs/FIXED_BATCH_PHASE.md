@@ -28,7 +28,7 @@ This preserves the full phase curve; the saved P0 can therefore differ from the 
 
 Freezing uses the selected spectrum's cached automatic phase, if applicable, rather than running a new automatic search. Once captured, the phase stays fixed until **Capture current phase / Freeze phase for batch** is explicitly used again. Changing the single-spectrum controls, loading another spectrum or remembering the rest of a recipe does not silently replace an already captured phase.
 
-Fixed phasing does not automatically flip negative signals to positive. Direct integration retains their sign. For Lorentzian fits with negative components, enable **Include negative peaks** to allow signed amplitudes. Existing cancellation diagnostics remain available.
+Direct integration retains the sign of the phased signal. For Lorentzian fits with negative components, enable **Include negative peaks**. By default each component keeps its initial sign, and integrals affected by severe cancellation are marked `NaN` while the saved fit remains available for review.
 
 ## raw and pdata
 
