@@ -37,17 +37,19 @@ class PlotNavigation:
         self.connections = [canvas.mpl_connect('scroll_event', self.on_scroll),
                             canvas.mpl_connect('button_press_event', self.on_press)]
 
-    def before_draw(self, context):
-        if context != self.context:
+    def before_draw(self, context, *, keep_axes=()):
+        context_changed = context != self.context
+        if context_changed:
             self.overrides.clear()
             self.context = context
-        else:
-            # Include zoom/pan performed with the standard Matplotlib toolbar.
-            for axis, (x, y) in self.homes.items():
-                if axis.get_xlim() != x:
-                    self.overrides.setdefault(axis, {})['x'] = axis.get_xlim()
-                if axis.get_ylim() != y:
-                    self.overrides.setdefault(axis, {})['y'] = axis.get_ylim()
+        # Include zoom/pan performed with the standard Matplotlib toolbar.
+        for axis, (x, y) in self.homes.items():
+            if context_changed and axis not in keep_axes:
+                continue
+            if axis.get_xlim() != x:
+                self.overrides.setdefault(axis, {})['x'] = axis.get_xlim()
+            if axis.get_ylim() != y:
+                self.overrides.setdefault(axis, {})['y'] = axis.get_ylim()
 
     def after_draw(self):
         self.homes = {ax: (ax.get_xlim(), ax.get_ylim()) for ax in self.axes}

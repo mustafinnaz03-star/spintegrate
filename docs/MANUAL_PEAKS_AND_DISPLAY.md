@@ -29,9 +29,9 @@ Each center is restricted to its initial mark ± the saved tolerance, clipped to
 
 The display distinguishes **red crosses at the initial marks** from **purple circles at optimized centers**. Results and saved-fit review show fitted ppm values; diagnostics also retain initial positions, bounds and residual center shifts. The single-spectrum peaks CSV uses `center_ppm_optimized` for this method; automatic fits keep `center_ppm_fixed`.
 
-## Batch alignment is required in manual mode
+## Batch alignment is optional in manual mode
 
-The alignment checkbox is enabled and locked on for this method. Before starting the series, choose **Whole spectrum** or **Each processing region**, and set maximum drift/minimum correlation. The same rule is enforced by the numerical batch API, including when a manually edited input JSON says `enabled: false`; the batch output recipe records the actual enabled setting.
+The alignment checkbox remains editable for this method. Before starting the series, enable **Whole spectrum** or **Each processing region** alignment if needed, and set maximum drift/minimum correlation. Both the GUI and the numerical batch API respect `enabled: false`; saved recipes retain the choice. With alignment disabled, the center tolerance must accommodate the drift you want the fit to refine.
 
 The first spectrum in the discovered list remains the reference. Global or regional alignment runs first, then the local baseline and manual Lorentzian fit run independently on every spectrum. The optimizer can refine remaining center drift within the saved tolerance. Input intensities are not resampled or normalized by alignment. See the [alignment guide](NAVIGATION_PHASE_ALIGNMENT.md) for failure handling and quality reporting.
 

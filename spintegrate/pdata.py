@@ -4,6 +4,7 @@ import warnings
 
 import nmrglue as ng
 import numpy as np
+from .acquisition import read_acquisition
 
 
 def resolve_pdata_path(path, procno='1'):
@@ -81,7 +82,8 @@ def load_pdata(path, procno='1'):
     metadata = dict(procs=procs, procno=directory.name, has_imaginary=has_imag,
                     has_imag=has_imag, imported_phases=list(phases),
                     axis_step_ppm=step, cropped=False,
-                    stored_points=stored, transform_size=grid_size)
+                    stored_points=stored, transform_size=grid_size,
+                    acquisition=read_acquisition(directory, 'pdata'))
     notes = [str(w.message) for w in caught]
     return Spectrum(ppm_descending[::-1].copy(), real[::-1].copy(), spectrum[::-1].copy(),
                     sf, sw, str(directory), phases, notes, 'pdata', metadata)

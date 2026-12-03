@@ -1,5 +1,6 @@
 """Independent processed-Bruker IO and direct-integration regression checks."""
 import csv
+from spintegrate.table_io import open_table, table_reader, table_number
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -263,6 +264,7 @@ def test_pdata_discovery_selects_procno_and_uses_experiment_numbers_in_batch(tmp
     rows, stopped = batch_analyze(tmp_path, recipe, tmp_path/'out.csv')
     assert not stopped
     assert [r['spectrum_number'] for r in rows] == ['2', '10']
+    assert [Path(r['fit_file']).name for r in rows] == ['spectrum_2.spfit', 'spectrum_10.spfit']
     assert len(rows) == 2
     for row, amplitude in zip(rows, [24., 48.]):
         assert row['status'] != 'error'
@@ -271,10 +273,10 @@ def test_pdata_discovery_selects_procno_and_uses_experiment_numbers_in_batch(tmp
         assert restored.method == 'direct'
         assert restored.spectrum.source_type == 'pdata'
         assert saved.processing.pdata_procno == '2'
-    with (tmp_path/'out.csv').open(encoding='utf-8-sig') as stream:
-        csv_rows = list(csv.DictReader(stream))
-    assert list(csv_rows[0]) == ['spectrum_number', 'spectrum_id', 'signal']
-    assert float(csv_rows[0]['signal']) == pytest.approx(24.*(5.789-4.123))
+    with open_table(tmp_path/'out.csv') as stream:
+        csv_rows = list(table_reader(stream))
+    assert list(csv_rows[0]) == ['spectrum_number', 'spectrum_id', 'RG', 'NS', 'signal']
+    assert table_number(csv_rows[0]['signal']) == pytest.approx(24.*(5.789-4.123))
     assert len(core.discover_spectra(tmp_path, source_mode='pdata', pdata_procno='2')) == 2
 
 

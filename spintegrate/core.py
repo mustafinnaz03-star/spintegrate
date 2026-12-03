@@ -6,7 +6,6 @@ the separate manual-peak mode also refines centers within bounded windows.
 """
 from __future__ import annotations
 
-import csv
 import json
 import warnings
 import threading
@@ -23,6 +22,10 @@ from .appearance import AppearanceSettings, validate_appearance, validate_color
 from .baseline_methods import BASELINE_METHODS, effective_parameters, fit_baseline, parameter_specs, validate_parameters
 from .alignment import AlignmentSettings, align_regions, align_spectrum
 from .phase_transfer import BatchPhaseSettings, batch_processing_settings, process_for_batch
+from .screening import ScreeningSettings
+from .acquisition import acquisition_values, read_acquisition, spectrum_acquisition
+from .fit_library import batch_fit_filenames, read_fit_metadata, spectrum_number
+from .table_io import ExcelWriter, open_table, table_reader, table_number
 
 
 PHASE_MODES = ('none', 'acme', 'peak_minima', 'abs')
@@ -114,11 +117,13 @@ class Session:
     analysis_method: str = 'lorentzian'
     alignment: AlignmentSettings = field(default_factory=AlignmentSettings)
     batch_phase: BatchPhaseSettings = field(default_factory=BatchPhaseSettings)
+    screening: ScreeningSettings = field(default_factory=ScreeningSettings)
 
     def validate(self, require_regions: bool = False):
         validate_appearance(self.appearance)
         self.alignment.validate()
         self.batch_phase.validate()
+        self.screening.validate()
         p, f = self.processing, self.fit
         if self.analysis_method not in ('lorentzian', 'lorentzian_manual', 'direct'):
             raise ValueError('Неизвестный метод анализа: lorentzian, lorentzian_manual или direct.')
@@ -173,8 +178,8 @@ class Session:
         intnames = [r.name for r in self.integrals]
         if len(intnames) != len(set(intnames)) or any(not n.strip() for n in intnames):
             raise ValueError('Имена интегралов должны быть уникальны.')
-        if set(intnames) & {'spectrum_number', 'spectrum_id'}:
-            raise ValueError('Имена spectrum_number и spectrum_id зарезервированы для столбцов CSV.')
+        if set(intnames) & {'spectrum_number', 'spectrum_id', 'RG', 'NS'}:
+            raise ValueError('Имена spectrum_number, spectrum_id, RG и NS зарезервированы для столбцов CSV.')
         parents = {r.name: r for r in self.regions}
         for r in self.integrals:
             validate_color(r.color)
@@ -212,6 +217,7 @@ class Session:
             analysis_method=d.get('analysis_method', 'lorentzian'),
             alignment=AlignmentSettings(**d.get('alignment', {})),
             batch_phase=BatchPhaseSettings(**d.get('batch_phase', {})),
+            screening=ScreeningSettings(**d.get('screening', {})),
             regions=[FitRegion(**{**r, 'baseline': BaselineSettings(**r['baseline'])}) for r in d['regions']],
             integrals=[IntegrationRegion(**r) for r in d['integrals']])
         session.validate()
@@ -239,6 +245,7 @@ class RawSpectrum:
     carrier_ppm: float
     source: str
     notes: list[str] = field(default_factory=list)
+    acquisition: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -263,11 +270,13 @@ def load_raw(path, remove_digital_filter=True) -> RawSpectrum:
             fid = np.asarray(data['fid'], dtype=complex)
             sf, sw = float(data['sf_mhz']), float(data['sw_hz'])
             carrier = float(data['carrier_ppm'])
+            acquisition = acquisition_values(data)
     else:
         dic, fid = ng.bruker.read(str(path))
         if np.asarray(fid).ndim != 1:
             raise ValueError('Поддерживаются только одномерные Bruker FID.')
         acq = dic['acqus']
+        acquisition = acquisition_values(acq)
         sf, sw = float(acq['SFO1']), float(acq['SW_h'])
         carrier = float(acq['O1']) / sf
         if remove_digital_filter:
@@ -283,7 +292,7 @@ def load_raw(path, remove_digital_filter=True) -> RawSpectrum:
         raise ValueError('Нужен конечный одномерный FID длиной >= 16 точек.')
     if not np.isfinite([sf, sw, carrier]).all() or sf <= 0 or sw <= 0:
         raise ValueError('Неверные SFO1/SW_h/O1 в метаданных.')
-    return RawSpectrum(fid, sf, sw, carrier, str(path), notes)
+    return RawSpectrum(fid, sf, sw, carrier, str(path), notes, acquisition)
 
 
 def resolve_pdata_path(path, procno='1'):
@@ -387,8 +396,10 @@ def process(raw: RawSpectrum | Spectrum, p: ProcessingSettings, phase_cache=None
         fid = apodize_fid(raw.fid.copy(), p, raw.sw_hz)
         ft = ng.proc_base.fft(fid)
     notes = list(raw.notes) + resolved_notes
-    return spectrum_from_fourier(ft, p, raw.sf_mhz, raw.sw_hz, raw.carrier_ppm,
-                                 raw.source, phases, notes)
+    spectrum = spectrum_from_fourier(ft, p, raw.sf_mhz, raw.sw_hz, raw.carrier_ppm,
+                                     raw.source, phases, notes)
+    spectrum.processing_metadata['acquisition'] = acquisition_values(raw.acquisition)
+    return spectrum
 
 
 def apodize_fid(fid, p, sw_hz):
@@ -843,12 +854,13 @@ def discover_spectra(root, recursive=True, source_mode='raw', pdata_procno='1'):
 def write_batch_csv(path, rows, session: Session):
     """One numeric column per named area, with no labels embedded in values."""
     session.validate()
-    fields = ['spectrum_number', 'spectrum_id'] + [r.name for r in session.integrals]
-    with Path(path).open('w', encoding='utf-8-sig', newline='') as stream:
-        writer = csv.writer(stream)
+    fields = ['spectrum_number', 'spectrum_id', 'RG', 'NS'] + [r.name for r in session.integrals]
+    with Path(path).open('w', encoding='utf-16', newline='') as stream:
+        writer = ExcelWriter(stream)
         writer.writerow(fields)
         for row in rows:
             writer.writerow([row['spectrum_number'], row['spectrum_id']]
+                            + [row.get('RG'), row.get('NS')]
                             + [row[f'integral__{r.name}'] for r in session.integrals])
 
 
@@ -864,11 +876,13 @@ def _json_safe(value):
     return value
 
 
-def save_analysis(path, analysis: Analysis, session: Session):
+def save_analysis(path, analysis: Analysis, session: Session, *, number=None, spectrum_id=None):
     """Save the actual fitted arrays in a portable, non-pickle .spfit archive."""
     session.validate(require_regions=True)
     s = analysis.spectrum
     metadata = dict(format='spintegrate-fit', version=1, session=asdict(session),
+                    spectrum_number=spectrum_number(s.source, s.source_type) if number is None else str(number),
+                    spectrum_id=s.source if spectrum_id is None else str(spectrum_id),
                     spectrum=dict(sf_mhz=s.sf_mhz, sw_hz=s.sw_hz, source=s.source,
                                   phases=s.phases, notes=s.notes, source_type=s.source_type,
                                   processing_metadata=s.processing_metadata),
@@ -893,10 +907,13 @@ def load_analysis(path):
     """Return (Analysis, Session) without accessing the original FID or refitting."""
     try:
         with np.load(path, allow_pickle=False) as archive:
-            metadata = json.loads(str(archive['metadata'].item()))
-            if metadata.get('format') != 'spintegrate-fit' or metadata.get('version') != 1:
-                raise ValueError('Неподдерживаемый формат файла подгонки.')
-            session = Session.from_dict(metadata['session'])
+            metadata = read_fit_metadata(archive)
+            recipe = metadata['session']
+            # An archived experimental fit can be viewed using saved arrays.
+            # The stable settings loader and optimizer keep their own schema.
+            fit = {key: value for key, value in recipe['fit'].items()
+                   if key not in ('keep_peak_signs', 'reject_cancelled_integrals')}
+            session = Session.from_dict({**recipe, 'fit': fit})
             session.validate(require_regions=True)
             def array(key, complex_ok=False):
                 value = np.asarray(archive[key])
@@ -953,8 +970,8 @@ def load_batch_results(csv_path):
     details = report.get('spectra', [])
     by_id = {r['spectrum_id']: r for r in details}
     rows = []
-    with csv_path.open(encoding='utf-8-sig', newline='') as stream:
-        reader = csv.DictReader(stream)
+    with open_table(csv_path) as stream:
+        reader = table_reader(stream)
         fields = reader.fieldnames or []
         if not {'spectrum_number', 'spectrum_id'} <= set(fields):
             raise ValueError('В CSV отсутствуют столбцы spectrum_number / spectrum_id.')
@@ -971,10 +988,17 @@ def load_batch_results(csv_path):
             row.setdefault('status', 'unknown')
             row.setdefault('warnings', 'Подробная диагностика недоступна.' if not extra else '')
             row.setdefault('source_path', '')
+            for key in ('RG', 'NS'):
+                # A legacy integration region can have the same name.
+                if key in source and key not in {area.name for area in session.integrals}:
+                    value = source[key]
+                    row[key] = acquisition_values({key: table_number(value) if value else None})[key]
+                else:
+                    row.setdefault(key, None)
             for area in session.integrals:
                 column = f'integral__{area.name}' if legacy else area.name
                 try:
-                    row[f'integral__{area.name}'] = float(source[column])
+                    row[f'integral__{area.name}'] = table_number(source[column])
                 except (KeyError, TypeError, ValueError) as exc:
                     raise ValueError(f'Неверное значение интеграла «{area.name}» в строке {number}.') from exc
             fit_file = extra.get('fit_file') or row.get('fit_file', '')
@@ -989,9 +1013,8 @@ def load_batch_results(csv_path):
 
 def batch_analyze(root, session: Session, csv_path, progress: Callable | None = None,
                   cancelled: Callable | None = None, recursive=True):
-    if session.analysis_method == 'lorentzian_manual':
-        session = copy.deepcopy(session)
-        session.alignment.enabled = True
+    from .batch_preparation import BatchPreparation
+    from .screening import screening_value, screening_uses_alignment
     session.validate(require_regions=True)
     batch_processing_settings(session)  # fail before writing if fixed phase is not ready
     paths = discover_spectra(root, recursive, session.processing.source_mode, session.processing.pdata_procno)
@@ -1001,53 +1024,58 @@ def batch_analyze(root, session: Session, csv_path, progress: Callable | None = 
         raise ValueError('Не найдены папки с fid + acqus или демонстрационные .npz.')
     root = Path(root)
     csv_path = Path(csv_path)
-    reference, first_alignment, reference_id = None, None, ''
-    if session.alignment.enabled:
-        reference_id = paths[0].relative_to(root).as_posix()
-        try:
-            reference = process_for_batch(load_source(paths[0], session.processing), session)
-            if session.alignment.mode == 'global':
-                aligned, info = align_spectrum(reference, reference, session.alignment, reference_id, first=True)
-                first_alignment = (aligned, None, {}, info)
-            else:
-                first_alignment = align_regions(reference, reference, session, reference_id, first=True)
-                if len(first_alignment[2]) == len(session.regions):
-                    raise ValueError('No processing region in the first spectrum can be aligned.')
-        except Exception as exc:
-            raise ValueError(f'Cannot align to the first spectrum ({reference_id}): {exc}') from exc
+    screening_alignment = session.screening.enabled and screening_uses_alignment(session)
+    preparation = BatchPreparation(root, paths, session,
+                                   align=screening_alignment if session.screening.enabled else None)
+    quantitative_preparation = preparation if not session.screening.enabled or screening_alignment else None
+    reference_id = paths[0].relative_to(root).as_posix() if session.alignment.enabled else ''
     # Save the exact recipe alongside the table for reproducibility.
     session.save(csv_path.with_suffix('.settings.json'))
     fit_directory = csv_path.with_suffix('.fits')
     fit_directory.mkdir(parents=True, exist_ok=True)
-    rows, report = [], []
+    spectrum_numbers = [spectrum_number(path, session.processing.source_mode) for path in paths]
+    filenames = batch_fit_filenames(spectrum_numbers)
+    rows, report, screening_report = [], [], []
     was_cancelled = False
-    for number, path in enumerate(paths, 1):
+    for number, (path, label, filename) in enumerate(zip(paths, spectrum_numbers, filenames), 1):
         if cancelled and cancelled():
             was_cancelled = True
             break
         ident = path.relative_to(root).as_posix()
-        experiment = path.parent.parent if session.processing.source_mode == 'pdata' and path.parent.name.lower() == 'pdata' else path
-        row = dict(sequence_index=number, spectrum_number=experiment.stem if experiment.is_file() else experiment.name,
+        row = dict(sequence_index=number, spectrum_number=label,
                    spectrum_id=ident, source_path=str(path.resolve()), fit_file='',
                    analysis_method=session.analysis_method, source_mode=session.processing.source_mode,
                    status='error', warnings='', phase_p0_deg='', phase_p1_deg='',
                    peak_count='', max_relative_rmse='', reference_shift_ppm='',
                    alignment_mode=session.alignment.mode if session.alignment.enabled else 'off',
                    alignment_reference=reference_id, alignment_shift_ppm='', alignment_correlation='',
+                   alignment_reference_source=str(paths[0].resolve()) if reference_id else '',
                    alignment_max_abs_shift_ppm='')
         row.update({f'integral__{r.name}': float('nan') for r in session.integrals})
+        row.update(read_acquisition(path, session.processing.source_mode))
         details = dict(spectrum_id=ident, errors={}, diagnostics={})
+        screened = not session.screening.enabled
+        selection = dict(spectrum_id=ident, spectrum_number=row['spectrum_number'],
+                         sequence_index=number, value=None, passed=False, error='')
         try:
-            region_views, alignment_errors = None, {}
-            if session.alignment.enabled and number == 1:
-                spectrum, region_views, alignment_errors, alignment_info = first_alignment
-            else:
-                spectrum = process_for_batch(load_source(path, session.processing), session)
-                if session.alignment.enabled:
-                    if session.alignment.mode == 'global':
-                        spectrum, alignment_info = align_spectrum(reference, spectrum, session.alignment, reference_id)
-                    else:
-                        spectrum, region_views, alignment_errors, alignment_info = align_regions(reference, spectrum, session, reference_id)
+            spectrum, region_views, alignment_errors, alignment_info = preparation.prepare(path, number)
+            row.update(spectrum_acquisition(spectrum))
+            if session.screening.enabled:
+                value = screening_value(path, spectrum, session, region_views, alignment_errors)
+                if not np.isfinite(value):
+                    raise ValueError('Метрика вернула нечисловое значение.')
+                selection.update(value=float(value), passed=bool(session.screening.accepts(value)))
+                screening_report.append(selection)
+                if not selection['passed']:
+                    if progress:
+                        progress(number, len(paths), {**row, 'status': 'excluded', 'screening_value': value})
+                    continue
+                screened = True
+                row['screening_value'] = float(value)
+                if session.alignment.enabled and not screening_alignment:
+                    if quantitative_preparation is None:
+                        quantitative_preparation = BatchPreparation(root, paths, session)
+                    spectrum, region_views, alignment_errors, alignment_info = quantitative_preparation.prepare(path, number)
             if session.alignment.enabled:
                 details['alignment'] = alignment_info
                 if session.alignment.mode == 'global':
@@ -1069,8 +1097,8 @@ def batch_analyze(root, session: Session, csv_path, progress: Callable | None = 
             details.update(errors=analysis.errors,
                            diagnostics={n: r.diagnostics for n, r in analysis.results.items()})
             try:
-                fit_path = fit_directory / f'{number:06d}.spfit'
-                save_analysis(fit_path, analysis, session)
+                fit_path = fit_directory / filename
+                save_analysis(fit_path, analysis, session, number=label, spectrum_id=ident)
                 row['fit_file'] = str(fit_path.resolve())
                 details['fit_file'] = fit_path.relative_to(csv_path.parent).as_posix()
             except Exception as exc:
@@ -1078,6 +1106,12 @@ def batch_analyze(root, session: Session, csv_path, progress: Callable | None = 
                     row['status'] = 'warning'
                 row['warnings'] += f' | Не удалось сохранить файл подгонки: {exc}'
         except Exception as exc:
+            if not screened:
+                selection['error'] = str(exc)
+                screening_report.append(selection)
+                if progress:
+                    progress(number, len(paths), {**row, 'status': 'excluded', 'warnings': str(exc)})
+                continue
             row['warnings'] = str(exc)
             details['errors'] = {'spectrum': str(exc)}
         details['row'] = {k: v for k, v in row.items() if not k.startswith('integral__') and k != 'fit_file'}
@@ -1086,7 +1120,12 @@ def batch_analyze(root, session: Session, csv_path, progress: Callable | None = 
         if progress:
             progress(number, len(paths), row)
     write_batch_csv(csv_path, rows, session)
+    diagnostics = dict(cancelled=was_cancelled, processed=len(rows), total=len(paths), spectra=report)
+    if session.screening.enabled:
+        diagnostics['screening'] = dict(settings=asdict(session.screening), candidates=screening_report,
+                                        selected=sum(r['passed'] for r in screening_report),
+                                        excluded=sum(not r['passed'] for r in screening_report))
     csv_path.with_suffix('.diagnostics.json').write_text(
-        json.dumps(_json_safe(dict(cancelled=was_cancelled, processed=len(rows), total=len(paths), spectra=report)),
+        json.dumps(_json_safe(diagnostics),
                    ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
     return rows, was_cancelled

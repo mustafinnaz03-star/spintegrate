@@ -127,7 +127,7 @@ def test_manual_mode_recomputes_baseline_and_initial_heights_per_spectrum():
 
 @pytest.mark.parametrize('source_mode', ['raw', 'pdata'])
 @pytest.mark.parametrize('mode', ['global', 'regions'])
-def test_manual_batch_forces_alignment_refines_residual_drift_and_saves_actual_recipe(tmp_path, source_mode, mode):
+def test_manual_batch_requested_alignment_refines_residual_drift_and_saves_actual_recipe(tmp_path, source_mode, mode):
     directory = tmp_path/'series'
     directory.mkdir()
     x = 2.+np.arange(8192)*6./8192
@@ -143,9 +143,9 @@ def test_manual_batch_forces_alignment_refines_residual_drift_and_saves_actual_r
     s = settings()
     s.processing.source_mode = source_mode
     s.alignment.mode = mode
-    assert not s.alignment.enabled
+    s.alignment.enabled = True
     rows, stopped = batch_analyze(directory, s, tmp_path/'out.csv')
-    assert not stopped and not s.alignment.enabled  # no mutation of caller's recipe
+    assert not stopped and s.alignment.enabled
     saved = Session.load(tmp_path/'out.settings.json')
     assert saved.alignment.enabled and saved.alignment.mode == mode
     assert all(row['status'] != 'error' for row in rows), rows
@@ -158,3 +158,27 @@ def test_manual_batch_forces_alignment_refines_residual_drift_and_saves_actual_r
     report = json.loads((tmp_path/'out.diagnostics.json').read_text(encoding='utf-8'))
     assert all('alignment' in item for item in report['spectra'])
     assert report['spectra'][1]['diagnostics']['fit']['center_shifts_ppm']
+
+
+@pytest.mark.parametrize('source_mode',['raw','pdata'])
+def test_manual_batch_respects_disabled_alignment_without_silently_enabling_it(tmp_path,monkeypatch,source_mode):
+    x=2.+np.arange(8192)*6./8192
+    directory=tmp_path/'series'
+    directory.mkdir()
+    for number,drift in [(1,0.),(2,.006)]:
+        y=lorentzian(x,3.5+drift,.006,12000.)+lorentzian(x,3.6+drift,.009,6500.)
+        if source_mode=='raw':
+            np.savez(directory/f'{number}.npz',fid=ng.proc_base.ifft(y.astype(complex)),sf_mhz=400.,sw_hz=2400.,carrier_ppm=5.)
+        else:
+            write_pdata_fixture(directory/str(number)/'pdata'/'1',y[::-1]*10000.,nc_proc=0,offset=float(x[-1]),sf=400.,sw=2400.)
+    s=settings()
+    s.processing.source_mode=source_mode
+    s.alignment.enabled=False
+    monkeypatch.setattr(core,'align_spectrum',lambda *_a,**_k:pytest.fail('Alignment was disabled'))
+    monkeypatch.setattr(core,'align_regions',lambda *_a,**_k:pytest.fail('Alignment was disabled'))
+    rows,_=batch_analyze(directory,s,tmp_path/'manual_unaligned.csv')
+    assert all(row['status']!='error' and row['alignment_mode']=='off' for row in rows)
+    assert not Session.load(tmp_path/'manual_unaligned.settings.json').alignment.enabled
+    for row in rows:
+        a,_=load_analysis(row['fit_file'])
+        assert 'alignment_reference' not in a.spectrum.processing_metadata

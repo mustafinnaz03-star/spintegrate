@@ -13,6 +13,7 @@ from matplotlib.backend_bases import KeyEvent, MouseEvent
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from spintegrate.core import Session, load_analysis, lorentzian
+from spintegrate.table_io import open_table, table_reader
 from spintegrate.gui import ALIGNMENT_MODES, SpintegrateApp
 from test_manual_peaks import settings
 from test_pdata_direct import write_pdata_fixture
@@ -72,8 +73,13 @@ def main():
                 workspace.load_path(str(paths[0]))
                 settle(workspace)
                 assert workspace.manual_peak_controls.pack_info()
-                assert workspace.alignment_controls.vars['enabled'].get()
-                assert workspace.alignment_controls.enabled_check.instate(['disabled'])
+                assert not workspace.alignment_controls.vars['enabled'].get()
+                assert not workspace.alignment_controls.enabled_check.instate(['disabled'])
+                workspace.alignment_controls.enabled_check.invoke()
+                assert workspace.read_settings().alignment.enabled
+                workspace.alignment_controls.enabled_check.invoke()
+                workspace.alignment_controls.refresh_states()
+                assert not workspace.read_settings().alignment.enabled
                 assert workspace.fit_fields.widgets['threshold'].instate(['disabled'])
                 assert not workspace.fit_fields.widgets['center_tolerance_ppm'].instate(['disabled'])
                 workspace.manual_peak_edit.set(True)
@@ -112,8 +118,8 @@ def main():
                 workspace.dialog = lambda *_args, **_kwargs: str(output)
                 workspace.export_single()
                 workspace.dialog = original_dialog
-                with output.open(encoding='utf-8-sig', newline='') as stream:
-                    assert 'center_ppm_optimized' in next(csv.reader(stream))
+                with open_table(output) as stream:
+                    assert 'center_ppm_optimized' in table_reader(stream).fieldnames
                 workspace.session.save(target/'manual.json')
                 assert Session.load(target/'manual.json').regions[0].manual_peaks == [3.49, 3.605]
                 print(f'{workspace.source_mode}: real mark/remove/undo clicks, numeric marks, free-center fit, final-center integral, language and CSV: OK', flush=True)
@@ -124,6 +130,7 @@ def main():
                 assert workspace.batch_recipe == frozen
                 for mode in ('global', 'regions'):
                     controls = workspace.alignment_controls
+                    controls.vars['enabled'].set(True)
                     controls.vars['mode'].set(workspace.t(next(label for label, code in ALIGNMENT_MODES.items() if code == mode)))
                     workspace.batch_root.set(str(directory))
                     workspace.batch_output.set(str(target/f'{workspace.source_mode}.{mode}.csv'))
@@ -149,7 +156,7 @@ def main():
                     reconstructed = workspace.review_windows[-1]
                     reconstructed.window.withdraw()
                     assert reconstructed.analysis.integrals == fitted.integrals
-                    print(f'{workspace.source_mode}: {mode} mandatory alignment, frozen marks, batch .spfit and exact reconstruction: OK', flush=True)
+                    print(f'{workspace.source_mode}: {mode} optional alignment, frozen marks, batch .spfit and exact reconstruction: OK', flush=True)
     finally:
         for workspace in [app, *app.source_windows]:
             workspace.batch_cancel.set()

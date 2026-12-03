@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from spintegrate.demo import write_demo_series
+from spintegrate.table_io import open_table, table_reader
 from spintegrate.gui import SpintegrateApp
 import spintegrate.gui as gui
 
@@ -100,8 +101,8 @@ def main():
             app.export_single()
             assert (target/'peaks.csv').is_file()
             assert (target/'peaks.integrals.csv').is_file()
-            with (target/'peaks.integrals.csv').open(encoding='utf-8-sig') as stream:
-                single_rows = list(csv.DictReader(stream))
+            with open_table(target/'peaks.integrals.csv') as stream:
+                single_rows = list(table_reader(stream))
             assert 'standard' in single_rows[0] and 'signal' in single_rows[0]
             assert len(single_rows) == 1
             gui.filedialog.asksaveasfilename = lambda **_: str(target/'single.spfit')

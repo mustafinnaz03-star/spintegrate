@@ -1,11 +1,19 @@
 """Shared, GUI-independent spectrum plots for live analysis and saved-fit review."""
 import numpy as np
+from matplotlib.colors import to_rgba
 
 from .appearance import area_color
 from .i18n import tr
 
 
-def _direct_integrals(detail, cumulative, x, y, session, parent, t, show_region_names):
+def _area_fill(color, opacity, selected):
+    if not selected:
+        return dict(color=color, alpha=opacity)
+    return dict(facecolor=to_rgba(color, .45), edgecolor=to_rgba(color, .9),
+                linewidth=1.6, zorder=1.5)
+
+
+def _direct_integrals(detail, cumulative, x, y, session, parent, t, show_region_names, selected_area):
     """Fill only selected intervals, including interpolated fractional-ppm edges."""
     areas = [(i, area) for i, area in enumerate(session.integrals) if area.parent == parent]
     for number, (index, area) in enumerate(areas, 1):
@@ -14,9 +22,11 @@ def _direct_integrals(detail, cumulative, x, y, session, parent, t, show_region_
         values = np.interp(points, x, y)
         color = area_color(area, index)
         label = area.name if show_region_names else f'{t("Интеграл")} {number}'
-        detail.fill_between(points, values, 0., color=color, alpha=.23, label=label)
+        selected = area.name == selected_area
+        detail.fill_between(points, values, 0., label=label, **_area_fill(color, .23, selected))
         increments = .5 * (values[:-1] + values[1:]) * np.diff(points)
-        cumulative.plot(points, np.r_[0., np.cumsum(increments)], color=color, lw=1., label=label)
+        cumulative.plot(points, np.r_[0., np.cumsum(increments)], color=color,
+                        lw=2.2 if selected else 1., zorder=3 if selected else 2, label=label)
     if areas:
         cumulative.set_title(t('Накопленный интеграл по областям'), fontsize=10, loc='left')
         cumulative.set_ylabel('a.u. × ppm')
@@ -25,7 +35,8 @@ def _direct_integrals(detail, cumulative, x, y, session, parent, t, show_region_
 
 
 def draw_spectrum(overview, detail, residual, spectrum, session, selected_region,
-                  analysis=None, local=None, component_limit=60, language=None, show_region_names=True):
+                  analysis=None, local=None, component_limit=60, language=None, show_region_names=True,
+                  *, selected_area=None):
     if analysis is not None and analysis.method != session.analysis_method:
         analysis = None
     language = language or session.appearance.language
@@ -62,7 +73,7 @@ def draw_spectrum(overview, detail, residual, spectrum, session, selected_region
             overview.text((r.low+r.high)/2, .95, r.name, transform=overview.get_xaxis_transform(),
                           ha='center', va='top', fontsize=8)
     for index, r in enumerate(session.integrals):
-        overview.axvspan(r.low, r.high, color=area_color(r, index), alpha=.23)
+        overview.axvspan(r.low, r.high, **_area_fill(area_color(r, index), .23, r.name == selected_area))
     result = analysis.results.get(selected_region) if analysis else None
     region = next((r for r in session.regions if r.name == selected_region), None)
     direct = direct or bool(result and result.diagnostics.get('method') == 'direct')
@@ -138,14 +149,15 @@ def draw_spectrum(overview, detail, residual, spectrum, session, selected_region
             x, y, baseline = direct_data
             residual.set_xlim(region.high, region.low)
             if not _direct_integrals(detail, residual, np.asarray(x), np.asarray(y), session,
-                                     region.name, t, show_region_names):
+                                     region.name, t, show_region_names, selected_area):
                 residual.plot(x, baseline, color='#d26335', lw=.9, label=t('Базовая линия'))
                 residual.set_title(t('Локальная базовая линия'), fontsize=10, loc='left')
                 residual.set_ylabel(t('Интенсивность (отн. ед.)'))
         else:
             for index, area in enumerate(session.integrals):
                 if area.parent == region.name:
-                    detail.axvspan(area.low, area.high, color=area_color(area, index), alpha=.20)
+                    detail.axvspan(area.low, area.high,
+                                   **_area_fill(area_color(area, index), .20, area.name == selected_area))
     else:
         detail.set_xlim(spectrum.ppm[-1], spectrum.ppm[0])
     if direct and direct_data is None:

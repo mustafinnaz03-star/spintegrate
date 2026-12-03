@@ -10,6 +10,7 @@ from spintegrate.core import (Session, analyze, batch_analyze, discover_spectra,
                              load_analysis, load_batch_results, process,
                              save_analysis, write_batch_csv)
 from spintegrate.demo import demo_raw, demo_session, write_demo_series
+from spintegrate.table_io import open_table, table_reader, table_number
 
 
 def test_saved_fit_is_exact_and_self_contained_without_refitting(tmp_path, monkeypatch):
@@ -66,13 +67,13 @@ def test_batch_csv_numeric_columns_and_portable_saved_fit_paths(tmp_path):
     out = tmp_path/'export'/'areas.csv'
     out.parent.mkdir()
     rows, _ = batch_analyze(tmp_path/'inputs', recipe, out)
-    with out.open(encoding='utf-8-sig', newline='') as stream:
-        reader = csv.DictReader(stream)
+    with open_table(out) as stream:
+        reader = table_reader(stream)
         csvrows = list(reader)
-        assert reader.fieldnames == ['spectrum_number', 'spectrum_id', 'Стандарт, площадь', 'status']
+        assert reader.fieldnames == ['spectrum_number', 'spectrum_id', 'RG', 'NS', 'Стандарт, площадь', 'status']
     for row in csvrows:
-        float(row['Стандарт, площадь'])
-        float(row['status'])
+        table_number(row['Стандарт, площадь'])
+        table_number(row['status'])
         assert not any('=' in v for v in row.values())
     loaded_rows, loaded_recipe = load_batch_results(out)
     assert asdict(loaded_recipe) == asdict(recipe)
@@ -85,7 +86,7 @@ def test_batch_csv_numeric_columns_and_portable_saved_fit_paths(tmp_path):
     shutil.move(str(out.parent), str(tmp_path/'moved'))
     shutil.rmtree(tmp_path/'inputs')
     moved_rows, _ = load_batch_results(tmp_path/'moved'/'areas.csv')
-    assert (tmp_path/'moved'/'areas.fits'/'000001.spfit').is_file()
+    assert (tmp_path/'moved'/'areas.fits'/'spectrum_1.spfit').is_file()
     moved, _ = load_analysis(moved_rows[0]['fit_file'])
     np.testing.assert_array_equal(moved.results['Сигнал'].fitted, original.results['Сигнал'].fitted)
 

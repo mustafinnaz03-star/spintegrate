@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import copy
-import csv
+from .table_io import ExcelWriter
+from .acquisition import spectrum_acquisition
 import json
 import queue
 import re
@@ -27,6 +28,9 @@ from .demo import demo_raw, demo_session, write_demo_series, write_pdata_demo_se
 from .plotting import draw_spectrum
 from .appearance import AREA_COLORS, AppearanceSettings, area_color, validate_appearance
 from .figure_export import render_fit_figure, save_figure
+from .fit_library import fit_filename, scan_fit_folder, spectrum_number
+from .mf_statistics import build_series
+from .mf_ui import MonitorSetup, MonitorWindow
 from .i18n import TranslatedVar, canonical, set_label, tr, translate_widgets, widget_language
 from .region_names import next_region_name
 from .baseline_ui import BaselineControls
@@ -34,6 +38,7 @@ from .region_editing import RegionHistory, move_or_resize
 from .alignment import AlignmentSettings, align_regions, align_spectrum
 from .navigation import PlotNavigation
 from .phase_transfer import batch_processing_settings, capture_batch_phase, process_for_batch
+from .screening import ScreeningSettings
 from .desktop_display import (SURFACE, UI_SCALES, SpectrumCanvas, apply_style, display_factor, enable_windows_dpi,
                               fit_window, scale_explicit_fonts, style_live_figure)
 
@@ -124,24 +129,15 @@ class AlignmentControls(ttk.LabelFrame):
         self.refresh_states()
 
     def refresh_states(self):
-        required = self.required()
-        if required and not self.vars['enabled'].get():
-            loading, self.loading = self.loading, True
-            self.vars['enabled'].set(True)
-            self.loading = loading
-        self.enabled_check.configure(state='disabled' if self.app.batch_running or required else 'normal')
+        self.enabled_check.configure(state='disabled' if self.app.batch_running else 'normal')
         enabled = self.vars['enabled'].get() and not self.app.batch_running
         self.combo.configure(state='readonly' if enabled else 'disabled')
         for key, entry in self.entries.items():
             active = enabled and (key not in ('low_ppm', 'high_ppm') or ALIGNMENT_MODES[canonical(self.vars['mode'].get())] == 'global')
             entry.configure(state='normal' if active else 'disabled')
 
-    def required(self):
-        return (self.app.session.analysis_method == 'lorentzian_manual' or
-                bool(self.app.batch_recipe and self.app.batch_recipe.analysis_method == 'lorentzian_manual'))
-
-    def read(self, default, required=False):
-        if not self.vars['enabled'].get() and not required:
+    def read(self, default):
+        if not self.vars['enabled'].get():
             result = copy.deepcopy(default)
             result.enabled = False
             return result
@@ -163,7 +159,7 @@ class AlignmentControls(ttk.LabelFrame):
             return
         self.refresh_states()
         try:
-            settings = self.read(self.app.session.alignment, required=self.required())
+            settings = self.read(self.app.session.alignment)
             self.app.session.alignment = settings
             if self.app.batch_recipe is not None:
                 self.app.batch_recipe.alignment = copy.deepcopy(settings)
@@ -383,6 +379,7 @@ class SpintegrateApp:
         self.batch_rows = []
         self.batch_recipe = None
         self.batch_results_recipe = None
+        self.screening_window = None
         self.review_windows = []
         self.export_windows = []
         self.preview_local = None
@@ -432,6 +429,10 @@ class SpintegrateApp:
         self.single_tab, self.batch_tab = ttk.Frame(self.tabs), ttk.Frame(self.tabs)
         self.tabs.add(self.single_tab, text='Один спектр')
         self.tabs.add(self.batch_tab, text='Много спектров')
+        self.visualization_tab = FitLibraryTab(self.tabs, self)
+        self.tabs.add(self.visualization_tab, text='Визуализация')
+        self.visualization_mf_tab = FitLibraryTab(self.tabs, self, monitor=True)
+        self.tabs.add(self.visualization_mf_tab, text='Визуализация_MF')
         source = ttk.Frame(self.single_tab, padding=8)
         source.pack(fill='x')
         ttk.Button(source, text='Открыть pdata…' if self.source_mode == 'pdata' else 'Открыть Bruker…',
@@ -695,6 +696,14 @@ class SpintegrateApp:
         self.batch_phase_controls.pack(fill='x', pady=6)
         self.alignment_controls = AlignmentControls(frame, self)
         self.alignment_controls.pack(fill='x', pady=6)
+        screening = ttk.Frame(frame)
+        screening.pack(fill='x', pady=4)
+        self.screening_button = ttk.Button(screening, text='Отсортировать спектры…', command=self.open_screening)
+        self.screening_button.pack(side='left', padx=4)
+        ttk.Button(screening, text='Снять отбор', command=self.clear_screening).pack(side='left', padx=4)
+        self.screening_summary = ttk.Label(screening)
+        self.screening_summary.pack(side='left', padx=10)
+        self.refresh_screening_summary()
         buttons = ttk.Frame(frame)
         buttons.pack(fill='x', pady=12)
         ttk.Button(buttons, text='Показать найденные спектры', command=self.show_batch_paths).pack(side='left', padx=4)
@@ -749,6 +758,7 @@ class SpintegrateApp:
                                                          if v == self.session.analysis_method)})
         self.alignment_controls.set_values(self.session.alignment)
         self.batch_phase_controls.set_values(self.session.batch_phase)
+        self.refresh_screening_summary()
         self.update_analysis_controls()
         self.loading_settings = False
         self.refresh_regions()
@@ -825,6 +835,9 @@ class SpintegrateApp:
             if popup:
                 popup.loading = was_loading
         self.status.refresh()
+        self.refresh_screening_summary()
+        self.visualization_tab.refresh_language()
+        self.visualization_mf_tab.refresh_language()
         self.draw(local=self.preview_local)
         for window in self.review_windows:
             if window.window.winfo_exists():
@@ -861,7 +874,7 @@ class SpintegrateApp:
         s.processing.source_mode = self.source_mode
         s.processing.abs_source = 'spectrum'
         s.analysis_method = ANALYSIS_LABELS[canonical(self.fit_fields.vars['analysis_label'].get())]
-        s.alignment = self.alignment_controls.read(s.alignment, required=s.analysis_method == 'lorentzian_manual')
+        s.alignment = self.alignment_controls.read(s.alignment)
         if s.analysis_method != 'direct':
             for k, variable in self.fit_fields.vars.items():
                 if k == 'analysis_label' or (k in ('threshold', 'min_separation_points') and s.analysis_method == 'lorentzian_manual') or (k == 'center_tolerance_ppm' and s.analysis_method != 'lorentzian_manual'):
@@ -1052,6 +1065,7 @@ class SpintegrateApp:
             self.pending_preview = None
             self.region_dragging = False
             if self.session.analysis_method == 'lorentzian_manual':
+                self.alignment_controls.vars['enabled'].set(True)
                 self.manual_peak_edit.set(True)
                 self.toggle_manual_peaks()
             else:
@@ -1193,8 +1207,6 @@ class SpintegrateApp:
                 self.fit_fields.enable(key, active)
         if hasattr(self, 'manual_peak_controls'):
             if mode == 'lorentzian_manual':
-                self.session.alignment.enabled = True
-                self.alignment_controls.vars['enabled'].set(True)
                 self.manual_peak_controls.pack(before=self.canvas.get_tk_widget(), fill='x')
             else:
                 self.manual_peak_controls.pack_forget()
@@ -1207,7 +1219,7 @@ class SpintegrateApp:
                         'Поиск пиков и подгонка не выполняются. Отрицательные сигналы дают отрицательный вклад.')
             elif mode == 'lorentzian_manual':
                 text = ('Отметьте пики в каждой области. Центры, амплитуды и ширины оптимизируются. '
-                        'В серии выравнивание обязательно. Интеграл = Σ A × HWHM по итоговым центрам.')
+                        'Выравнивание серии можно отключить. Интеграл = Σ A × HWHM по итоговым центрам.')
             else:
                 text = ('Центры фиксированы по peak-picking.\nШирина модели = HWHM (ppm); '
                         'старт = max(LB, initial FWHM) / (2 × SFO1).\nИнтеграл = Σ A × HWHM; '
@@ -1275,9 +1287,14 @@ class SpintegrateApp:
             if message[0] == 'batch_progress':
                 _, number, total, row = message
                 self.progress.configure(maximum=total, value=number)
-                self.batch_rows.append(row)
-                self.insert_batch_row(row)
+                if row['status'] != 'excluded':
+                    self.batch_rows.append(row)
+                    self.insert_batch_row(row)
                 self.status.set(f"Серия: {number}/{total}, {row['spectrum_id']} — {row['status']}")
+            elif message[0] == 'screen_progress':
+                _, window, number, total = message
+                if not window.closed:
+                    window.progress.configure(maximum=total, value=number)
         if self.pending_preview and 'preview' not in self.jobs:
             task = self.pending_preview
             self.pending_preview = None
@@ -1891,6 +1908,7 @@ class SpintegrateApp:
         self._sync_widgets()
         self.invalidate()
         self.batch_recipe = copy.deepcopy(self.session)
+        self.refresh_screening_summary()
         self._recipe_description()
         self.preview()
 
@@ -1910,6 +1928,7 @@ class SpintegrateApp:
         self.batch_recipe = copy.deepcopy(recipe)
         self.alignment_controls.set_values(recipe.alignment)
         self.batch_phase_controls.set_values(recipe.batch_phase)
+        self.refresh_screening_summary()
         self._recipe_description()
         self.tabs.select(self.batch_tab)
         self.status.set('Параметры запомнены для серии. Последующие изменения одиночного анализа не изменят этот снимок.')
@@ -1929,7 +1948,7 @@ class SpintegrateApp:
         if s.analysis_method == 'lorentzian_manual':
             text = (f'Ручных пиков: {sum(len(r.manual_peaks) for r in s.regions)}; '
                     f'допуск центра ±{s.fit.center_tolerance_ppm:g} ppm. Центры, амплитуды и ширины оптимизируются. '
-                    'Выравнивание в серии обязательно; интеграл = Σ A × HWHM.')
+                    'Выравнивание серии — по выбору; интеграл = Σ A × HWHM.')
         p = s.processing
         reference = (('Исходная привязка ppm: метаданные каждого файла.' if s.alignment.enabled else
                       'Привязка серии: шкала каждого файла, без автоматического выравнивания.')
@@ -1962,16 +1981,18 @@ class SpintegrateApp:
         if not path:
             return
         try:
+            acquisition = spectrum_acquisition(self.analysis.spectrum)
             if not direct:
-                with Path(path).open('w', encoding='utf-8-sig', newline='') as stream:
-                    writer = csv.writer(stream)
+                with Path(path).open('w', encoding='utf-16', newline='') as stream:
+                    writer = ExcelWriter(stream)
                     manual = self.analysis.method == 'lorentzian_manual'
                     writer.writerow(['region', 'peak', 'center_ppm_optimized' if manual else 'center_ppm_fixed', 'initial_amplitude',
-                                     'amplitude', 'hwhm_ppm', 'fwhm_hz', 'amplitude_x_hwhm', 'converged'])
+                                     'amplitude', 'hwhm_ppm', 'fwhm_hz', 'amplitude_x_hwhm', 'converged', 'RG', 'NS'])
                     for name, result in self.analysis.results.items():
                         for i, (c, a0, a, w) in enumerate(zip(result.centers, result.initial_amplitudes,
                                                             result.amplitudes, result.widths), 1):
-                            writer.writerow([name, i, c, a0, a, w, 2*w*self.spectrum.sf_mhz, a*w, result.success])
+                            writer.writerow([name, i, c, a0, a, w, 2*w*self.spectrum.sf_mhz, a*w, result.success,
+                                             acquisition['RG'], acquisition['NS']])
             integral_path = Path(path) if direct else Path(path).with_suffix('.integrals.csv')
             source = Path(self.analysis.spectrum.source)
             experiment = source.parent.parent if self.analysis.spectrum.source_type == 'pdata' and source.parent.name.lower() == 'pdata' else source
@@ -1979,6 +2000,7 @@ class SpintegrateApp:
                        spectrum_id=source.relative_to(experiment.parent).as_posix()
                        if self.analysis.spectrum.source_type == 'pdata' else source.name)
             row.update({f'integral__{n}': v for n, v in self.analysis.integrals.items()})
+            row.update(acquisition)
             write_batch_csv(integral_path, [row], self.session)
             self.session.save(Path(path).with_suffix('.settings.json'))
             self.status.set(('Сохранены CSV интегралов и JSON настроек: ' if direct else
@@ -1989,7 +2011,9 @@ class SpintegrateApp:
     def save_single_fit(self):
         if self.analysis is None:
             return self.error('Сначала выполните анализ с текущими параметрами.')
-        path = self.dialog(filedialog.asksaveasfilename, defaultextension='.spfit', initialfile='spectrum.spfit',
+        spectrum = self.analysis.spectrum
+        number = spectrum_number(spectrum.source, spectrum.source_type)
+        path = self.dialog(filedialog.asksaveasfilename, defaultextension='.spfit', initialfile=fit_filename(number),
                                           filetypes=[('Подгонка Spintegrate', '*.spfit')])
         if path:
             try:
@@ -2002,6 +2026,70 @@ class SpintegrateApp:
         path = self.dialog(filedialog.askdirectory, title='Корневая папка серии')
         if path:
             self.batch_root.set(path)
+
+    def screening_recipe(self):
+        recipe = copy.deepcopy(self.batch_recipe) if self.batch_recipe is not None else self.read_settings()
+        recipe.alignment = self.alignment_controls.read(recipe.alignment)
+        recipe.batch_phase = self.batch_phase_controls.read()
+        recipe.validate()
+        batch_processing_settings(recipe)
+        return recipe
+
+    def screening_context(self, include_alignment=True):
+        data = asdict(self.screening_recipe())
+        data.pop('screening', None)
+        data.pop('appearance', None)
+        if not include_alignment:
+            data.pop('alignment', None)
+        return json.dumps(dict(root=str(Path(self.batch_root.get()).resolve()), recursive=self.batch_recursive.get(),
+                               recipe=data), sort_keys=True)
+
+    def open_screening(self):
+        if self.batch_running or 'capture_batch_phase' in self.jobs:
+            return self.error('Дождитесь завершения текущей операции серии.')
+        if self.screening_window and not self.screening_window.closed:
+            self.screening_window.window.lift()
+            return
+        try:
+            recipe = self.screening_recipe()
+            root = Path(self.batch_root.get())
+            if not self.batch_root.get().strip():
+                raise ValueError('Выберите папку серии.')
+            paths = discover_spectra(root, self.batch_recursive.get(), recipe.processing.source_mode, recipe.processing.pdata_procno)
+            if not paths:
+                raise ValueError('Спектры не найдены.')
+            from .screening_ui import ScreeningWindow
+            self.screening_window = ScreeningWindow(self, root, paths, recipe, self.batch_recursive.get())
+        except Exception as exc:
+            self.error(str(exc))
+
+    def refresh_screening_summary(self):
+        recipe = self.batch_recipe or self.session
+        rule = recipe.screening
+        if rule.enabled:
+            from .screening_ui import METRICS
+            label = next(label for label, code in METRICS.items() if code == rule.metric)
+            text = self.t('Отбор включён')+': '+self.t(label)
+            low = '−∞' if rule.low is None else f'{rule.low:g}'
+            high = '+∞' if rule.high is None else f'{rule.high:g}'
+            text += f' [{low}, {high}]'
+            if rule.metric == 'signal':
+                text += f'; {rule.signal_ppm:g} ppm'
+            elif rule.metric == 'abs_integral':
+                text += '; '+('abs' if rule.integral_abs else self.t('Знаковый интеграл'))
+                text += (f'; {rule.integral_low_ppm:g}–{rule.integral_high_ppm:g} ppm'
+                         if rule.integral_low_ppm is not None else '; '+self.t('Весь спектр'))
+        else:
+            text = 'Без отбора: анализировать все спектры.'
+        set_label(self.screening_summary, text)
+
+    def clear_screening(self):
+        if self.batch_running:
+            return
+        self.session.screening.enabled = False
+        if self.batch_recipe is not None:
+            self.batch_recipe.screening.enabled = False
+        self.refresh_screening_summary()
 
     def choose_batch_output(self):
         path = self.dialog(filedialog.asksaveasfilename, defaultextension='.csv', initialfile='integrals.csv',
@@ -2045,6 +2133,8 @@ class SpintegrateApp:
     def run_batch(self):
         if self.batch_running:
             return
+        if self.screening_window and not self.screening_window.closed and self.screening_window.busy:
+            return self.error('Дождитесь расчёта метрик перед запуском серии.')
         if 'capture_batch_phase' in self.jobs:
             return self.error('Дождитесь фиксации фазы выбранного спектра.')
         if 'load_batch_results' in self.jobs:
@@ -2053,7 +2143,7 @@ class SpintegrateApp:
             return self.error('Сначала «Запомнить → серия» или загрузить JSON настроек.')
         try:
             recipe = copy.deepcopy(self.batch_recipe)
-            recipe.alignment = self.alignment_controls.read(recipe.alignment, required=recipe.analysis_method == 'lorentzian_manual')
+            recipe.alignment = self.alignment_controls.read(recipe.alignment)
             recipe.batch_phase = self.batch_phase_controls.read()
             recipe.validate(require_regions=True)
             batch_processing_settings(recipe)
@@ -2084,6 +2174,7 @@ class SpintegrateApp:
             self.batch_tree.delete(item)
         self.progress.configure(value=0, maximum=len(paths))
         self.batch_button.configure(state='disabled')
+        self.screening_button.configure(state='disabled')
         self.cancel_button.configure(state='normal')
         recursive = self.batch_recursive.get()
         def progress(n, total, row):
@@ -2104,6 +2195,7 @@ class SpintegrateApp:
         self.alignment_controls.refresh_states()
         self.batch_phase_controls.refresh_states()
         self.batch_button.configure(state='normal')
+        self.screening_button.configure(state='normal')
         self.cancel_button.configure(state='disabled')
 
     def show_batch_row(self, _=None):
@@ -2173,6 +2265,8 @@ class SpintegrateApp:
             self._open_fit_path(path)
 
     def _open_fit_path(self, path):
+        if 'review' in self.jobs:
+            return
         self.status.set('Загрузка сохранённой подгонки…')
         def ready(result):
             analysis, recipe = result
@@ -2180,6 +2274,8 @@ class SpintegrateApp:
         self.submit('review', lambda: load_analysis(path), ready)
 
     def review_selected_fit(self):
+        if 'review' in self.jobs:
+            return
         selection = self.batch_tree.selection()
         if not selection:
             return self.error('Сначала выберите спектр в таблице серии.')
@@ -2197,7 +2293,7 @@ class SpintegrateApp:
         self.status.set('Для этой серии нет сохранённого фита. Повторный расчёт по её сохранённым настройкам…')
         reference_id = row.get('alignment_reference')
         reference_row = next((entry for entry in self.batch_rows if entry['spectrum_id'] == reference_id), None)
-        reference_source = reference_row.get('source_path') if reference_row else None
+        reference_source = reference_row.get('source_path') if reference_row else row.get('alignment_reference_source')
         def work():
             raw = load_source(source, recipe.processing)
             spectrum = process_for_batch(raw, recipe)
@@ -2250,6 +2346,10 @@ class SpintegrateApp:
             if not child.close():
                 return False
         self.closed = True
+        self.visualization_tab.close()
+        self.visualization_mf_tab.close()
+        if self.screening_window and not self.screening_window.closed:
+            self.screening_window.close()
         if self.poll_timer:
             self.root.after_cancel(self.poll_timer)
         if self.preview_timer:
@@ -2265,6 +2365,265 @@ class SpintegrateApp:
         return True
 
 
+class FitLibraryTab(ttk.Frame):
+    """Browse the saved results independently from the active analysis recipe."""
+
+    columns = (
+        ('number', 'Номер спектра', 115), ('file', 'Файл .spfit', 230),
+        ('source', 'Источник', 90), ('method', 'Метод', 245), ('status', 'Статус', 130),
+    )
+    methods = {value: label for label, value in ANALYSIS_LABELS.items()}
+    statuses = {'ok': 'Готово', 'warning': 'Есть предупреждения', 'error': 'Ошибка', 'unknown': 'Неизвестно'}
+    page_size = 200
+
+    def __init__(self, notebook, app, *, monitor=False):
+        super().__init__(notebook, padding=16)
+        self.app = app
+        self.folder = None
+        self.rows = {}
+        self.areas = []
+        self.page = 0
+        self.scan_job = 'mf_library_scan' if monitor else 'fit_library_scan'
+        self.monitors = []
+        self.scan_cache = {}
+        self.scan_cancel = threading.Event()
+        self.recursive = tk.BooleanVar(self, value=False)
+        self.location = tk.StringVar(self)
+        self.summary = TranslatedVar(self, 'Выберите папку с сохранёнными файлами .spfit.')
+
+        actions = ttk.Frame(self)
+        actions.pack(fill='x')
+        self.open_button = ttk.Button(actions, text='Открыть папку .spfit…', command=self.choose_folder)
+        self.open_button.pack(side='left')
+        self.refresh_button = ttk.Button(actions, text='Обновить', command=self.refresh, state='disabled')
+        self.refresh_button.pack(side='left', padx=8)
+        self.recursive_button = ttk.Checkbutton(actions, text='Включая вложенные папки',
+                                                variable=self.recursive, command=self.refresh)
+        self.recursive_button.pack(side='left')
+        self.review_button = ttk.Button(actions, text='Показать фит выбранного спектра',
+                                        command=self.review_selected, state='disabled', style='Accent.TButton')
+        self.review_button.pack(side='right')
+        self.monitor_button = None
+        if monitor:
+            self.monitor_button = ttk.Button(actions, text='Выбрать интегралы для MF…',
+                                             command=self.choose_monitor, style='Accent.TButton')
+            self.monitor_button.pack(side='right', padx=8)
+        ttk.Entry(self, textvariable=self.location, state='readonly').pack(fill='x', pady=(9, 3))
+        ttk.Label(self, textvariable=self.summary).pack(anchor='w')
+
+        table = ttk.Frame(self)
+        table.pack(fill='both', expand=True, pady=(8, 6))
+        table.rowconfigure(0, weight=1)
+        table.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(table, show='headings', selectmode='browse')
+        vertical = ttk.Scrollbar(table, orient='vertical', command=self.tree.yview)
+        horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        self.tree.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        self.tree.bind('<<TreeviewSelect>>', self.show_selection)
+        self.tree.bind('<Double-1>', self.review_clicked)
+        self.tree.bind('<Return>', lambda _: self.review_selected())
+        pages = ttk.Frame(self)
+        pages.pack(fill='x', pady=(0, 6))
+        self.previous_page = ttk.Button(pages, text='‹', width=4, command=lambda: self.show_page(self.page-1))
+        self.previous_page.pack(side='left')
+        self.page_summary = TranslatedVar(self)
+        ttk.Label(pages, textvariable=self.page_summary, padding=(8, 0)).pack(side='left')
+        self.next_page = ttk.Button(pages, text='›', width=4, command=lambda: self.show_page(self.page+1))
+        self.next_page.pack(side='left')
+        block, self.details = scrolled_text(self, 5)
+        block.pack(fill='x')
+        self.show_rows([])
+
+    def choose_folder(self):
+        options = {'initialdir': str(self.folder)} if self.folder is not None else {}
+        path = self.app.dialog(filedialog.askdirectory, title='Папка с файлами .spfit', **options)
+        if path:
+            self.load_folder(path)
+
+    def refresh(self):
+        if self.folder is not None:
+            self.load_folder(self.folder)
+
+    def load_folder(self, path):
+        if self.scan_job in self.app.jobs:
+            return
+        folder = Path(path)
+        recursive = self.recursive.get()
+        self.summary.set('Чтение файлов .spfit…')
+        for control in (self.open_button, self.refresh_button, self.recursive_button):
+            control.configure(state='disabled')
+
+        def work():
+            try:
+                rows = scan_fit_folder(folder, recursive=recursive, cancelled=self.scan_cancel.is_set,
+                                       cache=self.scan_cache)
+                return rows, None
+            except (OSError, ValueError, RuntimeError) as exc:
+                return None, str(exc)
+
+        def ready(result):
+            rows, error = result
+            self.open_button.configure(state='normal')
+            self.recursive_button.configure(state='normal')
+            if error is not None:
+                self.refresh_button.configure(state='normal' if self.folder is not None else 'disabled')
+                self.summary.set(f'Не удалось прочитать папку .spfit: {error}')
+                for monitor in self.monitors:
+                    if not monitor.closed and monitor.folder == folder:
+                        monitor.notice.set(f'Не удалось прочитать папку .spfit: {error}')
+                return
+            self.folder = folder
+            self.location.set(str(folder))
+            self.refresh_button.configure(state='normal')
+            self.show_rows(rows)
+            if rows:
+                unreadable = sum(not row['readable'] for row in rows)
+                self.summary.set(f'Файлов .spfit: {len(rows)}. Ошибок чтения: {unreadable}.')
+            else:
+                self.summary.set('В папке нет файлов .spfit.')
+            self.refresh_monitors(rows)
+
+        self.app.submit(self.scan_job, work, ready)
+
+    def show_rows(self, rows):
+        self.rows = {str(index): row for index, row in enumerate(rows)}
+        self.areas = list(dict.fromkeys(name for row in rows for name in row['integrals']))
+        definitions = list(self.columns)
+        definitions.extend((f'area{i}', name, 135) for i, name in enumerate(self.areas))
+        self.tree.configure(columns=[key for key, _, _ in definitions])
+        for key, label, width in definitions:
+            self.tree.heading(key, text=label)
+            self.tree.column(key, width=width, minwidth=70, stretch=False)
+        translate_widgets(self.tree, self.app.language)
+        if self.monitor_button is not None:
+            self.monitor_button.configure(state='normal' if self.areas else 'disabled')
+        self.show_page(0)
+
+    def show_page(self, page):
+        size = self.page_size
+        pages = max(1, (len(self.rows)+size-1)//size)
+        self.page = max(0, min(page, pages-1))
+        first, last = self.page*size, min(len(self.rows), (self.page+1)*size)
+        self.tree.delete(*self.tree.get_children())
+        for index in range(first, last):
+            item = str(index)
+            row = self.rows[item]
+            integrals = row['integrals']
+            self.tree.insert('', 'end', iid=item, values=(row['spectrum_number'], row['filename'],
+                row['source_mode'], self.method_label(row), self.status_label(row),
+                *(f'{integrals[name]:.9g}' if name in integrals else '' for name in self.areas)))
+        if first < last:
+            self.tree.selection_set(str(first))
+            self.tree.focus(str(first))
+        self.page_summary.set(f'Страница {self.page+1} из {pages}')
+        self.previous_page.configure(state='normal' if self.page else 'disabled')
+        self.next_page.configure(state='normal' if self.page+1 < pages else 'disabled')
+        self.show_selection()
+
+    def method_label(self, row):
+        method = row['analysis_method']
+        return self.app.t(self.methods.get(method, method))
+
+    def status_label(self, row):
+        return self.app.t(self.statuses.get(row['status'], row['status']))
+
+    def refresh_language(self):
+        self.summary.refresh()
+        self.page_summary.refresh()
+        for item in self.tree.get_children():
+            row = self.rows[item]
+            self.tree.set(item, 'method', self.method_label(row))
+            self.tree.set(item, 'status', self.status_label(row))
+        self.show_selection()
+        for monitor in self.monitors:
+            if not monitor.closed:
+                monitor.refresh_language()
+
+    def selected_row(self):
+        selection = self.tree.selection()
+        return self.rows.get(selection[0]) if selection else None
+
+    def show_selection(self, _=None):
+        row = self.selected_row()
+        self.review_button.configure(state='normal' if row and row['readable'] else 'disabled')
+        lines = []
+        if row:
+            lines.append(self.app.t(f"Файл подгонки: {row['fit_file']}"))
+            if row['source_path']:
+                lines.append(self.app.t(f"Исходный спектр: {row['source_path']}"))
+            acquisition = [f'{key}: {row[key]:g}' for key in ('RG', 'NS') if row[key] is not None]
+            if acquisition:
+                lines.append('    '.join(acquisition))
+            if row['warnings']:
+                lines.append(row['warnings'])
+        set_text(self.details, '\n'.join(lines))
+
+    def review_selected(self):
+        row = self.selected_row()
+        if row and row['readable']:
+            self.app._open_fit_path(row['fit_file'])
+
+    def review_clicked(self, event):
+        item = self.tree.identify_row(event.y)
+        if item and self.tree.identify_region(event.x, event.y) == 'cell':
+            self.tree.selection_set(item)
+            self.review_selected()
+
+    def choose_monitor(self):
+        if self.areas:
+            MonitorSetup(self, SpectrumToolbar)
+
+    def open_monitor(self, rows, folder, kind, columns, source_columns, formulas, toolbar):
+        self.monitors = [monitor for monitor in self.monitors if not monitor.closed]
+        for monitor in self.monitors:
+            if ((monitor.folder, monitor.kind, monitor.columns, monitor.source_columns, monitor.formulas)
+                    == (folder, kind, columns, source_columns, formulas)):
+                monitor.window.lift()
+                return
+        job = 'mf_open_plot'
+        if job in self.app.jobs:
+            return
+        self.app.status.set('Чтение интегралов для графика MF…')
+
+        def ready(result):
+            series, nonnumeric = result
+            if not any(len(points.value) for points in series.values()):
+                return self.app.error('Нет числовых номеров спектров с конечными интегралами в выбранных столбцах.')
+            self.monitors.append(MonitorWindow(self, folder, kind, series, nonnumeric, source_columns, formulas, toolbar))
+            self.app.status.set('График MF открыт.')
+
+        self.app.submit(job, lambda: build_series(rows, kind, columns,
+                                                  source_columns=source_columns, formulas=formulas), ready)
+
+    def refresh_monitors(self, rows):
+        for monitor in self.monitors:
+            if monitor.closed or monitor.folder != self.folder:
+                continue
+            job = f'mf_reload_{id(monitor)}'
+            if job in self.app.jobs:
+                continue
+
+            def ready(result, window=monitor):
+                if not window.closed:
+                    window.set_data(*result)
+                    window.notice.set('Данные обновлены. Прямоугольники сохранены.')
+
+            def work(window=monitor):
+                return build_series(rows, window.kind, window.columns,
+                                    source_columns=window.source_columns, formulas=window.formulas)
+
+            self.app.submit(job, work, ready)
+
+    def close(self):
+        self.scan_cancel.set()
+        for monitor in self.monitors:
+            if not monitor.closed:
+                monitor.close()
+
+
 class FitReviewWindow:
     """Read-only review of actual saved results; never changes live fit settings."""
     def __init__(self, app, analysis, recipe, origin):
@@ -2272,8 +2631,9 @@ class FitReviewWindow:
         self.recipe = copy.deepcopy(recipe)
         self.origin = origin
         self.window = tk.Toplevel(app.root)
+        number = spectrum_number(analysis.spectrum.source, analysis.spectrum.source_type)
         self.window.title(('Проверка интегрирования — ' if analysis.method == 'direct' else
-                           'Проверка фита Лоренцами — ') + Path(analysis.spectrum.source).name)
+                           'Проверка фита Лоренцами — ') + number)
         fit_window(self.window, 1500, 1050)
         ttk.Label(self.window, text=origin, wraplength=1100, padding=(10, 6),
                   foreground='#65758a').pack(fill='x')
@@ -2288,11 +2648,17 @@ class FitReviewWindow:
                                 values=names, state='readonly', width=24)
         selector.pack(side='left', padx=8)
         selector.bind('<<ComboboxSelected>>', lambda _: self.draw())
+        ttk.Label(controls, text='Область интегрирования:').pack(side='left')
         self.color_area = tk.StringVar()
         self.color_combo = ttk.Combobox(controls, textvariable=self.color_area, state='readonly', width=18)
         self.color_combo.pack(side='left', padx=4)
-        ttk.Button(controls, text='Цвет области…', command=self.choose_color).pack(side='left', padx=4)
+        self.color_combo.bind('<<ComboboxSelected>>', lambda _: self.draw())
+        self.color_button = ttk.Button(controls, text='Цвет области…', command=self.choose_color)
+        self.color_button.pack(side='left', padx=4)
         ttk.Button(controls, text='Экспорт картинки…', command=self.save_image).pack(side='right', padx=4)
+        self.area_summary = TranslatedVar(self.window)
+        ttk.Label(self.window, textvariable=self.area_summary, padding=(10, 2),
+                  wraplength=1100).pack(fill='x')
         self.figure = Figure(figsize=(10, 6), dpi=100, facecolor='white', layout='constrained')
         grid = self.figure.add_gridspec(3, 1, height_ratios=(1, 2.5, .7))
         self.overview_ax = self.figure.add_subplot(grid[0])
@@ -2307,21 +2673,56 @@ class FitReviewWindow:
         scale_explicit_fonts(self.window, app.session.appearance.ui_scale_percent)
         self.navigation = PlotNavigation(self.canvas, (self.overview_ax, self.detail_ax, self.residual_ax),
             lambda: (self.analysis.spectrum.ppm[0], self.analysis.spectrum.ppm[-1]))
+        self.canvas.mpl_connect('button_press_event', self.pick_integration_area)
         block, self.details = scrolled_text(self.window, 7)
         block.pack(fill='x', padx=8, pady=6)
         self.draw()
         translate_widgets(self.window, app.language)
 
+    def pick_integration_area(self, event):
+        if event.button != 1 or event.dblclick or self.toolbar.mode or event.xdata is None:
+            return
+        if event.inaxes is self.overview_ax:
+            parent = None
+        elif event.inaxes is self.detail_ax or (
+                event.inaxes is self.residual_ax and self.analysis.method == 'direct'
+                and self.selected_region.get() in self.analysis.results):
+            parent = self.selected_region.get()
+        else:
+            return
+        hits = sorted((area for area in self.recipe.integrals
+                       if (parent is None or area.parent == parent) and area.low <= event.xdata <= area.high),
+                      key=lambda area: area.high - area.low)
+        if not hits:
+            return
+        current = self.color_area.get()
+        previous = next((i for i, area in enumerate(hits) if area.name == current), -1)
+        area = hits[(previous + 1) % len(hits)]
+        if area.name != current:
+            self.selected_region.set(area.parent)
+            self.color_area.set(area.name)
+            self.draw()
+
     def draw(self):
         name = self.selected_region.get()
-        self.navigation.before_draw((id(self.analysis), name))
-        areas = [area.name for area in self.recipe.integrals if area.parent == name]
-        self.color_combo.configure(values=areas)
+        self.navigation.before_draw((id(self.analysis), name), keep_axes=(self.overview_ax,))
+        areas = {area.name: area for area in self.recipe.integrals if area.parent == name}
+        self.color_combo.configure(values=tuple(areas), state='readonly' if areas else 'disabled')
+        self.color_button.configure(state='normal' if areas else 'disabled')
         if self.color_area.get() not in areas:
-            self.color_area.set(areas[0] if areas else '')
+            self.color_area.set(next(iter(areas), ''))
+        selected = areas.get(self.color_area.get())
+        units = 'интенсивность × ppm' if self.analysis.method == 'direct' else 'Σ A × HWHM'
+        if selected is None:
+            self.area_summary.set('В этой области обработки нет интегралов.')
+        else:
+            value = self.analysis.integrals.get(selected.name, float('nan'))
+            value_text = f'{value:.9g}' if np.isfinite(value) else 'NaN'
+            self.area_summary.set(f'{selected.name} · {selected.low:.7g}–{selected.high:.7g} ppm'
+                                  f' · Интеграл: {value_text} ({units})')
         draw_spectrum(self.overview_ax, self.detail_ax, self.residual_ax,
                       self.analysis.spectrum, self.recipe, name, self.analysis, component_limit=None,
-                      language=self.app.language)
+                      language=self.app.language, selected_area=selected.name if selected else None)
         style_live_figure(self.figure, self.app.session.appearance.ui_scale_percent, shared_labels=True)
         self.navigation.after_draw()
         lines = [self.origin, 'Статус спектра: ' + self.analysis.status]
@@ -2334,11 +2735,9 @@ class FitReviewWindow:
         elif metadata.get('alignment_mode') == 'regions':
             for region_name, info in metadata.get('alignment_regions', {}).items():
                 lines.append(f"Alignment {region_name}: "+(info.get('error') or f"{info['shift_ppm']:+.6g} ppm; correlation={info['correlation']:.3f}"))
-        for area in self.recipe.integrals:
-            if area.parent == name:
-                value = self.analysis.integrals.get(area.name, float('nan'))
-                units = 'интенсивность × ppm' if self.analysis.method == 'direct' else 'Σ A × HWHM'
-                lines.append(f'Интеграл {area.name}: {value:.9g} ({units})')
+        for area in areas.values():
+            value = self.analysis.integrals.get(area.name, float('nan'))
+            lines.append(f'Интеграл {area.name}: {value:.9g} ({units})')
         result = self.analysis.results.get(name)
         if result and self.analysis.method != 'direct':
             d = result.diagnostics

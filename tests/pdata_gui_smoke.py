@@ -130,11 +130,11 @@ def main():
             import spintegrate.gui as gui
             gui.filedialog.asksaveasfilename = lambda **_: str(target/'single_direct.csv')
             child.export_single()
-            import csv
-            with (target/'single_direct.csv').open(encoding='utf-8-sig') as stream:
-                exported = list(csv.DictReader(stream))
+            from spintegrate.table_io import open_table, table_reader, table_number
+            with open_table(target/'single_direct.csv') as stream:
+                exported = list(table_reader(stream))
             assert exported[0]['spectrum_number'] == '2'
-            assert float(exported[0]['processed_area']) == child.analysis.integrals['processed_area']
+            assert table_number(exported[0]['processed_area']) == child.analysis.integrals['processed_area']
             render = review.save_image()
             render.window.withdraw()
             assert render.layout_choices.get('Область + интеграл') == 'fit'

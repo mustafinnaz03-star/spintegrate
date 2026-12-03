@@ -1,5 +1,6 @@
 import copy
 import csv
+from spintegrate.table_io import open_table, table_reader
 import json
 from pathlib import Path
 
@@ -214,10 +215,10 @@ def test_batch_order_scaling_errors_and_output_recipe(tmp_path):
     assert Session.load(tmp_path/'integrals.settings.json') == s
     diagnostics = json.loads((tmp_path/'integrals.diagnostics.json').read_text(encoding='utf-8'))
     assert diagnostics['total'] == 5
-    with (tmp_path/'integrals.csv').open(encoding='utf-8-sig') as stream:
-        csvrows = list(csv.DictReader(stream))
+    with open_table(tmp_path/'integrals.csv') as stream:
+        csvrows = list(table_reader(stream))
     assert len(csvrows) == 5
-    assert list(csvrows[0]) == ['spectrum_number', 'spectrum_id', 'standard', 'signal']
+    assert list(csvrows[0]) == ['spectrum_number', 'spectrum_id', 'RG', 'NS', 'standard', 'signal']
     assert csvrows[-1]['signal'] == 'nan'
 
 
@@ -240,7 +241,8 @@ def test_actual_bruker_directory_io_and_experiment_numbers(tmp_path):
         u = ng.fileiobase.create_blank_udic(1)
         u[0].update(size=size, sw=sw, obs=sf, car=carrier*sf, complex=True)
         d = ng.bruker.create_dic(u)
-        d['acqus'].update(SFO1=sf, SW_h=sw, O1=carrier*sf, GRPDLY=0., DECIM=1, DTYPA=2)
+        d['acqus'].update(SFO1=sf, SW_h=sw, O1=carrier*sf, GRPDLY=0., DECIM=1, DTYPA=2,
+                          RG=expno*1.5, NS=expno*2)
         directory = tmp_path/str(expno)
         directory.mkdir()
         ng.bruker.write(str(directory), d, fid*scale, isfloat=True, write_prog=False)
@@ -255,6 +257,8 @@ def test_actual_bruker_directory_io_and_experiment_numbers(tmp_path):
     s.integrals = [IntegrationRegion('signal', 'fit', 7.4, 7.6)]
     rows, stopped = batch_analyze(tmp_path, s, tmp_path/'bruker.csv')
     assert [r['spectrum_number'] for r in rows] == ['2', '10']
+    assert [Path(r['fit_file']).name for r in rows] == ['spectrum_2.spfit', 'spectrum_10.spfit']
+    assert [(r['RG'], r['NS']) for r in rows] == [(3., 4), (15., 20)]
     assert all(r['status'] != 'error' for r in rows)
     assert rows[1]['integral__signal']/rows[0]['integral__signal'] == pytest.approx(.5, rel=.01)
 

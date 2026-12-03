@@ -46,8 +46,8 @@ EN = {
     'Отметьте пик внутри выбранной области обработки.': 'Mark a peak inside the selected processing region.',
     'Для отмены выберите область последнего изменённого пика.': 'Select the last edited peak’s region to undo.',
     'Введите ppm через точку с запятой; десятичный разделитель — точка.': 'Separate ppm values with semicolons; use a decimal point.',
-    'Отметьте пики в каждой области. Центры, амплитуды и ширины оптимизируются. В серии выравнивание обязательно. Интеграл = Σ A × HWHM по итоговым центрам.':
-        'Mark peaks in each region. Centers, amplitudes and widths are optimized. Batch alignment is required. Integral = Σ A × HWHM using fitted centers.',
+    'Отметьте пики в каждой области. Центры, амплитуды и ширины оптимизируются. Выравнивание серии можно отключить. Интеграл = Σ A × HWHM по итоговым центрам.':
+        'Mark peaks in each region. Centers, amplitudes and widths are optimized. Batch alignment is optional. Integral = Σ A × HWHM using fitted centers.',
     'Ручная разметка (старт)': 'Manual marks (initial)', 'Оптимизированные центры': 'Optimized centers',
     'Центр ручного пика достиг границы допуска; проверьте разметку и выравнивание.':
         'A manual peak center reached its bound; inspect the marks and alignment.',
@@ -206,6 +206,54 @@ EN = {
     'Остановить после текущего спектра': 'Stop after current spectrum', 'Создать демо-серию…': 'Create demo dataset…',
     'Показать фит выбранного спектра': 'Review selected fit', 'Открыть результаты CSV…': 'Open results CSV…',
     'Открыть файл подгонки .spfit…': 'Open fit file .spfit…', 'Номер спектра': 'Spectrum number',
+    'Визуализация': 'Visualization', 'Открыть папку .spfit…': 'Open .spfit folder…',
+    'Визуализация_MF': 'Visualization_MF',
+    'Подписи осей…': 'Axis labels…', 'Подписи осей': 'Axis labels', 'Ось X': 'X axis', 'Ось Y': 'Y axis',
+    'Новая метрика': 'New metric', 'Имя метрики': 'Metric name', 'Формула': 'Formula',
+    'Добавить метрику': 'Add metric', 'Пример формулы: =(A/B)*100': 'Example formula: =(A/B)*100',
+    'Введите имя метрики.': 'Enter a metric name.', 'Имя метрики уже используется.': 'This metric name is already in use.',
+    'Введите формулу длиной от 1 до 256 символов.': 'Enter a formula of 1–256 characters.',
+    'Проверьте формулу, скобки и знаки операций.': 'Check the formula, parentheses and operators.',
+    'Укажите в формуле хотя бы один столбец.': 'Reference at least one column in the formula.',
+    'В формуле допустимы буквы столбцов, числа, + − * / ^ и функции abs, sqrt, ln, log10, exp.':
+        'Use column letters, numbers, + − * / ^ and the functions abs, sqrt, ln, log10 or exp.',
+    'Выбрать интегралы для MF…': 'Choose MF integrals…', 'Столбцы графика MF': 'MF plot columns',
+    'Лоренцевские интегралы': 'Lorentzian integrals', 'Прямые интегралы': 'Direct integrals',
+    'Выберите столбцы интегралов (Ctrl+щелчок для нескольких).':
+        'Select integral columns (Ctrl+click to select several).',
+    'Открыть график MF': 'Open MF plot', 'График MF открыт.': 'MF plot opened.',
+    'Выберите хотя бы один столбец интегралов.': 'Select at least one integral column.',
+    'Чтение интегралов для графика MF…': 'Reading integrals for the MF plot…',
+    'Нет числовых номеров спектров с конечными интегралами в выбранных столбцах.':
+        'The selected columns have no finite integrals with a numeric spectrum number.',
+    'Обновить данные .spfit': 'Refresh .spfit data', 'CSV статистики': 'Statistics CSV',
+    'Обновление данных .spfit…': 'Refreshing .spfit data…',
+    'Данные обновлены. Прямоугольники сохранены.': 'Data refreshed. Rectangles kept.',
+    'Построить ящики и сохранить CSV': 'Plot boxes and save CSV', 'Ящики с усами': 'Box plots',
+    'Выбранные прямоугольники': 'Saved rectangles', 'Удалить прямоугольник': 'Remove rectangle',
+    'Значение': 'Value', 'Столбцы': 'Columns', 'Точек': 'Points',
+    'Значение интеграла': 'Integral value', 'Числовое значение области': 'Assigned region value',
+    'Перетащите мышь по графику, чтобы выделить прямоугольник.': 'Drag on the plot to select a rectangle.',
+    'Точки для статистики': 'Points for statistics', 'Все точки в прямоугольнике': 'All points in the rectangle',
+    'Только выбранный столбец': 'Selected column only', 'Группа столбцов': 'Group of columns',
+    'Отдельный ящик для каждого столбца': 'Separate box for each column',
+    'Введите числовое значение области.': 'Enter a numeric value for the region.',
+    'Задайте конечное число и прямоугольник ненулевого размера.': 'Enter a finite number and draw a nonempty rectangle.',
+    'Выберите столбцы для указанного режима отбора.': 'Select the columns required by the filter.',
+    'В прямоугольнике нет точек выбранных столбцов.': 'The rectangle contains no points from the selected columns.',
+    'В выделенных прямоугольниках нет точек.': 'The saved rectangles contain no points.',
+    'Выделите хотя бы один прямоугольник.': 'Select at least one rectangle.',
+    'Сначала выберите путь для CSV статистики.': 'Choose the statistics CSV path first.',
+    'Расчёт статистики…': 'Calculating statistics…',
+    'Область интегрирования:': 'Integration region:',
+    'В этой области обработки нет интегралов.': 'This processing region has no integrals.',
+    'Обновить': 'Refresh', 'Включая вложенные папки': 'Include subfolders',
+    'Источник': 'Source', 'Файл .spfit': '.spfit file',
+    'Есть предупреждения': 'Warnings', 'Ошибка': 'Error', 'Неизвестно': 'Unknown',
+    'Выберите папку с сохранёнными файлами .spfit.': 'Select a folder containing saved .spfit files.',
+    'Папка с файлами .spfit': 'Folder with .spfit files',
+    'Чтение файлов .spfit…': 'Reading .spfit files…',
+    'В папке нет файлов .spfit.': 'No .spfit files in the folder.',
     'ID спектра': 'Spectrum ID', 'Статус': 'Status',
     'Каждый спектр обрабатывается независимо. Ошибки не останавливают серию; недостоверные интегралы записываются как NaN. CSV: номер спектра и отдельные числовые колонки областей. Для проверки фита выберите строку и нажмите «Показать фит». Рядом сохраняются JSON и папка .fits с файлами .spfit.':
         'Spectra are processed independently. Errors do not stop the batch; invalid integrals are NaN. CSV contains numeric region columns. Select a spectrum and click Review selected fit. JSON files and a .fits folder are saved alongside it.',
@@ -338,6 +386,14 @@ EN = {
 
 # Capture already-formatted arguments without changing user-controlled names.
 TEMPLATES = {
+    'Неизвестный столбец: {column}': 'Unknown column: {column}',
+    'Не удалось прочитать папку .spfit: {error}': 'Cannot read .spfit folder: {error}',
+    'Файлов .spfit: {n}. Ошибок чтения: {errors}.': '.spfit files: {n}. Unreadable: {errors}.',
+    'Страница {current} из {total}': 'Page {current} of {total}',
+    'Точек на графике: {count}. Архивов без числового номера: {nonnumeric}.':
+        'Plotted points: {count}. Archives without a numeric spectrum number: {nonnumeric}.',
+    'Следующий отбор: {rule}': 'Next selection: {rule}',
+    'Статистика сохранена: {path}': 'Statistics saved: {path}',
     'Постоянная фаза: P0={p0}°, P1={p1}°; источник: {source}. Автофаза в серии отключена.':
         'Fixed phase: P0={p0}°, P1={p1}°; source: {source}. No automatic phasing in the batch.',
     'Фаза для серии зафиксирована: P0={p0}°, P1={p1}°. Автофаза повторяться не будет.':
@@ -348,8 +404,8 @@ TEMPLATES = {
     '{name}: ручные пики должны быть уникальными и строго внутри области.': '{name}: manual peaks must be unique and strictly inside the region.',
     '{name}: число ручных пиков превышает лимит {n}.': '{name}: manual peak count exceeds the limit {n}.',
     'Начальные ppm: {values}': 'Initial ppm: {values}',
-    'Ручных пиков: {n}; допуск центра ±{ppm} ppm. Центры, амплитуды и ширины оптимизируются. Выравнивание в серии обязательно; интеграл = Σ A × HWHM.':
-        'Manual peaks: {n}; center tolerance ±{ppm} ppm. Centers, amplitudes and widths are optimized. Batch alignment is required; integral = Σ A × HWHM.',
+    'Ручных пиков: {n}; допуск центра ±{ppm} ppm. Центры, амплитуды и ширины оптимизируются. Выравнивание серии — по выбору; интеграл = Σ A × HWHM.':
+        'Manual peaks: {n}; center tolerance ±{ppm} ppm. Centers, amplitudes and widths are optimized. Batch alignment is optional; integral = Σ A × HWHM.',
     'Рецепт: {n} областей обработки, {m} интегралов.': 'Recipe: {n} processing regions, {m} integrals.',
     'Опора: {ppm} ppm': 'Pivot: {ppm} ppm',
     'Ручная фаза P0={p0}°, P1={p1}°; опора {ppm} ppm. Ctrl — точно; Shift — P1.':
@@ -367,6 +423,10 @@ TEMPLATES = {
     'Сохранены CSV интегралов и JSON настроек: {path}': 'Saved integrals CSV and settings JSON: {path}',
     'Проверка интегрирования — {name}': 'Integration review — {name}',
     'Интеграл {name}: {value} (интенсивность × ppm)': 'Integral {name}: {value} (intensity × ppm)',
+    '{name} · {low}–{high} ppm · Интеграл: {value} (интенсивность × ppm)':
+        '{name} · {low}–{high} ppm · Integral: {value} (intensity × ppm)',
+    '{name} · {low}–{high} ppm · Интеграл: {value} (Σ A × HWHM)':
+        '{name} · {low}–{high} ppm · Integral: {value} (Σ A × HWHM)',
     'Не найдены 1r и procs для обработки pdata/{procno}: {path}': 'Missing 1r and procs for pdata/{procno}: {path}',
     'Не найдены 1r/procs для обработки pdata/{procno}.': 'No 1r/procs found for pdata/{procno}.',
     'Проверьте значение поля «{field}».': 'Check the value of “{field}”.',
@@ -424,6 +484,75 @@ TEMPLATES = {
         'CSV review requires its recipe alongside it: {path}. A standalone .spfit can be opened without CSV or JSON.',
     'Неверное значение интеграла «{name}» в строке {n}.': 'Invalid integral “{name}” in row {n}.',
 }
+EN.update({
+    'Интеграл выбранной области': 'Selected region integral', 'Применить отбор': 'Apply selection',
+    'Точка сигнала': 'Signal point', 'Область интегрирования, ppm': 'Integration region, ppm',
+    'От': 'From', 'До': 'To', 'abs комплексного спектра': 'Complex spectrum abs',
+    'Весь спектр': 'Full spectrum', 'Знаковый интеграл': 'Signed integral',
+    'Выделите ppm-окно на верхнем графике. Можно перетаскивать его границы.':
+        'Drag a ppm interval on the upper plot. Drag its handles to adjust the bounds.',
+    'Масштаб просмотра': 'Display scale', 'Сохранять масштаб между спектрами': 'Keep scale between spectra',
+    'Нормировать только предпросмотр': 'Normalize preview only', 'Уместить оба графика': 'Fit both plots',
+    'Допустимый диапазон метрики (ось Y)': 'Allowed metric range (Y axis)',
+    'Колесо: Y; Ctrl+колесо: X; Shift+колесо: сдвиг; двойной щелчок: сброс.':
+        'Wheel: Y; Ctrl+wheel: X; Shift+wheel: pan; double-click: reset.',
+    'Просмотр без выравнивания': 'Preview without alignment', 'Относительная интенсивность': 'Relative intensity',
+    'Задайте обе границы ppm или выберите весь спектр.': 'Enter both ppm bounds or select the full spectrum.',
+    'Нижняя граница ppm должна быть меньше верхней.': 'The lower ppm bound must be below the upper bound.',
+    'Выравнивание изменилось. Пересчитайте метрику.': 'Alignment changed. Recalculate the metric.',
+    'RG из acqus. Выравнивание при отборе и просмотре отключено.':
+        'RG from acqus. Alignment is disabled for screening and preview.',
+    'Интеграл после локальной базы из рецепта. Выравнивание — по флажку серии; предпросмотр без выравнивания.':
+        'Integrate after the recipe’s local baseline. Alignment follows the batch checkbox; preview is unaligned.',
+    'Локальная база из рецепта': 'Local baseline from recipe', 'Фиксированная фаза': 'Fixed phase',
+    'Знаковая интенсивность в точке ppm, после локальной базы. Выравнивание при отборе и просмотре отключено.':
+        'Signed intensity at a ppm point, after its local baseline. Screening and preview are unaligned.',
+    'Отсортировать спектры…': 'Select spectra…', 'Снять отбор': 'Clear selection',
+    'Отбор спектров перед анализом': 'Select spectra before analysis',
+    'Критерий отбора': 'Selection criterion', 'Рассчитать метрику': 'Calculate metric',
+    'RG приёмника': 'Receiver gain RG', 'Интеграл abs всего спектра': 'Full-spectrum abs integral',
+    'Интенсивность выбранного сигнала': 'Selected signal intensity',
+    'Предпросмотр спектра': 'Spectrum preview', 'Показать спектр': 'Show spectrum',
+    'Частота сигнала, ppm': 'Signal position, ppm',
+    'Для выбора частоты щёлкните по спектру.': 'Click the spectrum to select the signal position.',
+    'Допустимые значения: от': 'Allowed values: from',
+    'Пустая граница — без ограничения.': 'Leave a bound empty for no limit.',
+    'Анализировать только выбранные': 'Use selected spectra for analysis',
+    'Выделите диапазон по оси Y на нижнем графике. Границы включаются. Метрики будут пересчитаны при запуске серии.':
+        'Drag vertically on the lower plot to select a Y range. Bounds are inclusive. Metrics are recalculated when the batch starts.',
+    'Предподготовка спектров и расчёт метрики…': 'Preprocessing spectra and calculating the metric…',
+    'Расчёт метрик остановлен. Повторите расчёт перед применением отбора.':
+        'Metric calculation stopped. Recalculate before applying selection.',
+    'Выделите допустимый диапазон по оси Y': 'Select the allowed range on the Y axis',
+    'Выберите критерий и нажмите «Рассчитать метрику».': 'Choose a criterion and click Calculate metric.',
+    'Выбрано: {selected} из {total}; ошибок метрики: {errors}.':
+        'Selected: {selected} of {total}; metric errors: {errors}.',
+    'Папка или рецепт изменились. Откройте отбор заново.': 'The folder or recipe changed. Reopen selection.',
+    'Диапазон не выбирает ни одного спектра.': 'The range selects no spectra.',
+    'Отбор включён': 'Selection enabled',
+    'Без отбора: анализировать все спектры.': 'No selection: analyse all spectra.',
+    'Дождитесь расчёта метрик перед запуском серии.': 'Wait for metric calculation before starting the batch.',
+    'Дождитесь завершения текущей операции серии.': 'Wait for the current batch operation to finish.',
+    'Выберите папку серии.': 'Choose the dataset folder.',
+    'Некорректные настройки отбора спектров.': 'Invalid spectrum selection settings.',
+    'Параметры отбора должны быть конечными числами.': 'Selection parameters must be finite numbers.',
+    'Нижняя граница отбора больше верхней.': 'The lower selection bound exceeds the upper bound.',
+    'Выберите сигнал на графике или задайте его ppm.': 'Choose the signal on the plot or enter its ppm.',
+    'RG отсутствует в файле NPZ.': 'RG is missing from the NPZ file.',
+    'Некорректное значение RG.': 'Invalid RG value.',
+    'Не найден acqus с параметром RG.': 'No acqus file containing RG was found.',
+    'RG отсутствует или имеет некорректное значение.': 'RG is missing or invalid.',
+    'Выбранная частота выходит за ppm-диапазон спектра.': 'The selected position is outside the spectrum ppm range.',
+    'Метрика вернула нечисловое значение.': 'The metric returned a non-finite value.',
+    'Для метрики abs в pdata нужен мнимый канал 1i.': 'The pdata abs metric requires the imaginary 1i channel.',
+    'RG читается из acqus; перед отбором выполняется сохранённая предподготовка.':
+        'RG is read from acqus; saved preprocessing is applied before selection.',
+    '∫ |Scomplex| dppm по всей шкале после предподготовки. Локальная базовая линия не вычитается.':
+        '∫ |Scomplex| dppm over the full processed axis. Local real baseline correction is not subtracted.',
+    'Знаковая интенсивность в точке ppm, после базы содержащей её области. Для отрицательных сигналов не используйте фазу abs.':
+        'Signed intensity at the selected ppm, after its region baseline correction. Do not use abs phase to detect negative signals.',
+    'excluded': 'excluded',
+})
 _FORMATTER = string.Formatter()
 _PATTERNS = []
 for source, target in TEMPLATES.items():
